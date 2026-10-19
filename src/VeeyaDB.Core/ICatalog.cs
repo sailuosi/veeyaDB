@@ -10,8 +10,8 @@ public interface ICatalog
     /// <summary>对应的数据库种类。</summary>
     DatabaseKind Kind { get; }
 
-    /// <summary>列出当前库中表的 SQL。</summary>
-    string TableListSql { get; }
+    /// <summary>列出指定库中表的 SQL。schema 为空时使用会话当前库。</summary>
+    string TablesSql(string? schema);
 
     /// <summary>把目录查询的一行映射为表节点。</summary>
     TableNode ReadTable(object[] row);

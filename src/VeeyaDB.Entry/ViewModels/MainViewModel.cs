@@ -24,7 +24,7 @@ public partial class MainViewModel : ObservableObject
         Settings = store.LoadSettings();
         foreach (var profile in store.ListConnections())
         {
-            Nodes.Add(new StructureNode { Profile = profile, Title = profile.Name });
+            Nodes.Add(Expandable(new StructureNode { Profile = profile, Title = profile.Name }));
         }
 
         foreach (var document in store.ListOpenDocuments())
@@ -91,39 +91,73 @@ public partial class MainViewModel : ObservableObject
         _store.SaveSettings(Settings);
     }
 
-    /// <summary>展开连接节点时加载表。</summary>
+    /// <summary>展开连接或库节点时加载子节点。</summary>
     public async Task LoadTablesAsync(StructureNode node)
     {
-        if (node.Profile is null || node.Loaded)
+        if (node.Loaded || node.IsPlaceholder || (node.Profile is null && node.SchemaName is null))
+        {
+            return;
+        }
+
+        var profile = node.Owner;
+        if (profile is null)
         {
             return;
         }
 
         try
         {
-            var session = OpenSession(node.Profile);
-            var tables = await session.ListTablesAsync(CancellationToken.None);
+            var session = OpenSession(profile);
             node.Children.Clear();
-            foreach (var table in tables)
+            if (node.Profile is not null
+                && profile.Kind == DatabaseKind.MySql
+                && string.IsNullOrWhiteSpace(CurrentDatabase(profile)))
             {
-                if (!Matches(table))
+                var names = await session.ListDatabasesAsync(CancellationToken.None);
+                foreach (var name in names)
                 {
-                    continue;
+                    node.Children.Add(Expandable(new StructureNode
+                    {
+                        Parent = node,
+                        SchemaName = name,
+                        Title = name
+                    }));
                 }
 
-                node.Children.Add(new StructureNode
+                Message = names.Count == 0 ? "服务器上没有可见的数据库。" : $"已列出 {names.Count} 个数据库。";
+            }
+            else
+            {
+                var schema = node.SchemaName ?? CurrentDatabase(profile);
+                var tables = await session.ListTablesAsync(schema, CancellationToken.None);
+                foreach (var table in tables)
                 {
-                    Parent = node,
-                    Table = table,
-                    Title = FormatTable(table),
-                    Loaded = true
-                });
+                    if (!Matches(table))
+                    {
+                        continue;
+                    }
+
+                    node.Children.Add(new StructureNode
+                    {
+                        Parent = node,
+                        Table = table,
+                        Title = FormatTable(table),
+                        Loaded = true
+                    });
+                }
+
+                Message = node.Children.Count == 0 ? "这个库里没有表。" : string.Empty;
             }
 
             node.Loaded = true;
         }
         catch (Exception ex)
         {
+            if (node.Children.Count == 0)
+            {
+                Expandable(node);
+            }
+
             Message = ex.Message;
         }
     }
@@ -133,13 +167,20 @@ public partial class MainViewModel : ObservableObject
     {
         foreach (var node in Nodes)
         {
-            foreach (var child in node.Children)
+            RefreshTableTitles(node);
+        }
+    }
+
+    private void RefreshTableTitles(StructureNode node)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.Table is not null)
             {
-                if (child.Table is not null)
-                {
-                    child.Title = FormatTable(child.Table);
-                }
+                child.Title = FormatTable(child.Table);
             }
+
+            RefreshTableTitles(child);
         }
     }
 
@@ -163,7 +204,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         _store.SaveConnection(dialog.Profile, Nodes.Count);
-        Nodes.Add(new StructureNode { Profile = dialog.Profile, Title = dialog.Profile.Name });
+        Nodes.Add(Expandable(new StructureNode { Profile = dialog.Profile, Title = dialog.Profile.Name }));
     }
 
     [RelayCommand]
@@ -284,14 +325,31 @@ public partial class MainViewModel : ObservableObject
     {
         foreach (var node in Nodes)
         {
-            if (!node.Loaded || node.Profile is null)
-            {
-                continue;
-            }
+            ReloadLoaded(node);
+        }
+    }
 
+    private void ReloadLoaded(StructureNode node)
+    {
+        if (node.Loaded && (node.Profile is not null || node.SchemaName is not null))
+        {
             node.Loaded = false;
             _ = LoadTablesAsync(node);
         }
+
+        foreach (var child in node.Children.ToList())
+        {
+            ReloadLoaded(child);
+        }
+    }
+
+    private static string CurrentDatabase(ConnectionProfile profile) =>
+        string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase;
+
+    private static StructureNode Expandable(StructureNode node)
+    {
+        node.Children.Add(new StructureNode { Title = "加载中…", IsPlaceholder = true, Loaded = true });
+        return node;
     }
 
     private UserSession OpenSession(ConnectionProfile profile)

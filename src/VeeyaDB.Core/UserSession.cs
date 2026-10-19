@@ -41,11 +41,21 @@ public sealed class UserSession : IDisposable
         return new UserSession(profile, cash.buildInstance(config));
     }
 
-    /// <summary>读取当前库的表。</summary>
-    public async Task<IReadOnlyList<TableNode>> ListTablesAsync(CancellationToken cancellationToken)
+    /// <summary>读取指定库的表。schema 为空时使用会话当前库。</summary>
+    public async Task<IReadOnlyList<TableNode>> ListTablesAsync(string? schema, CancellationToken cancellationToken)
     {
-        var rows = await QueryAsync(_catalog.TableListSql, cancellationToken);
+        var rows = await QueryAsync(_catalog.TablesSql(schema), cancellationToken);
         return rows.Select(row => _catalog.ReadTable(row)).ToList();
+    }
+
+    /// <summary>读取服务器上的数据库名。当前只用于未指定库的 MySQL 连接。</summary>
+    public async Task<IReadOnlyList<string>> ListDatabasesAsync(CancellationToken cancellationToken)
+    {
+        var rows = await QueryAsync(MySqlCatalog.DatabaseListSql, cancellationToken);
+        return rows
+            .Select(row => Convert.ToString(row[0]) ?? string.Empty)
+            .Where(name => name.Length > 0)
+            .ToList();
     }
 
     /// <summary>
@@ -106,22 +116,41 @@ public sealed class UserSession : IDisposable
         var cmd = new SQLCmd(sql) { timeout = timeoutSeconds };
         if (LooksLikeQuery(sql))
         {
-            var reader = await _database.ExeQueryReaderAsync(cmd, _current.Token);
-            var columns = new List<ResultColumn>();
-            for (var i = 0; i < reader.FieldCount; i++)
-            {
-                columns.Add(new ResultColumn { Name = reader.GetName(i) });
-            }
-
             var rows = new List<IReadOnlyList<object?>>();
-            while (await reader.ReadAsync(_current.Token))
+            var columns = new List<ResultColumn>();
+            var runner = new DBExecutor(_database);
+            try
             {
-                var row = new object[reader.FieldCount];
-                reader.GetValues(row);
-                rows.Add(row);
+                await runner.ExecuteCmdAsync(cmd, async (executor, context) =>
+                {
+                    var reader = await executor.ExecuteReaderAsync(context, _current.Token);
+                    try
+                    {
+                        for (var i = 0; i < reader.FieldCount; i++)
+                        {
+                            columns.Add(new ResultColumn { Name = reader.GetName(i) });
+                        }
+
+                        while (await reader.ReadAsync(_current.Token))
+                        {
+                            var row = new object[reader.FieldCount];
+                            reader.GetValues(row);
+                            rows.Add(row);
+                        }
+                    }
+                    finally
+                    {
+                        await reader.DisposeAsync();
+                    }
+
+                    return 0;
+                });
+            }
+            finally
+            {
+                runner.Dispose();
             }
 
-            await reader.DisposeAsync();
             watch.Stop();
             return new ResultTable
             {
@@ -133,7 +162,17 @@ public sealed class UserSession : IDisposable
             };
         }
 
-        var affected = await _database.ExeNonQueryAsync(cmd, _current.Token);
+        var affected = 0;
+        var writeRunner = new DBExecutor(_database);
+        try
+        {
+            affected = await writeRunner.ExecuteCmdAsync(cmd, (executor, context) =>
+                executor.ExecuteNonQueryAsync(context, _current.Token));
+        }
+        finally
+        {
+            writeRunner.Dispose();
+        }
         watch.Stop();
         return new ResultTable
         {
@@ -145,17 +184,34 @@ public sealed class UserSession : IDisposable
 
     private async Task<List<object[]>> QueryAsync(string sql, CancellationToken cancellationToken)
     {
-        var reader = await _database.ExeQueryReaderAsync(new SQLCmd(sql), cancellationToken);
-        var rows = new List<object[]>();
-        while (await reader.ReadAsync(cancellationToken))
+        var runner = new DBExecutor(_database);
+        try
         {
-            var row = new object[reader.FieldCount];
-            reader.GetValues(row);
-            rows.Add(row);
-        }
+            return await runner.ExecuteCmdAsync(new SQLCmd(sql), async (executor, context) =>
+            {
+                var reader = await executor.ExecuteReaderAsync(context, cancellationToken);
+                try
+                {
+                    var rows = new List<object[]>();
+                    while (await reader.ReadAsync(cancellationToken))
+                    {
+                        var row = new object[reader.FieldCount];
+                        reader.GetValues(row);
+                        rows.Add(row);
+                    }
 
-        await reader.DisposeAsync();
-        return rows;
+                    return rows;
+                }
+                finally
+                {
+                    await reader.DisposeAsync();
+                }
+            });
+        }
+        finally
+        {
+            runner.Dispose();
+        }
     }
 
     private static bool LooksLikeQuery(string sql)

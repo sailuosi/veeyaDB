@@ -9,7 +9,7 @@ public sealed class SqlServerCatalog : ICatalog
     public DatabaseKind Kind => DatabaseKind.SqlServer;
 
     /// <inheritdoc />
-    public string TableListSql => """
+    public string TablesSql(string? schema) => """
         SELECT s.name, t.name,
                CAST(ep.value AS nvarchar(4000)),
                SUM(p.rows),

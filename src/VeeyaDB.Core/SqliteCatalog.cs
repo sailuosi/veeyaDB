@@ -9,7 +9,7 @@ public sealed class SqliteCatalog : ICatalog
     public DatabaseKind Kind => DatabaseKind.Sqlite;
 
     /// <inheritdoc />
-    public string TableListSql => """
+    public string TablesSql(string? schema) => """
         SELECT name
         FROM sqlite_master
         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'

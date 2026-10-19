@@ -9,7 +9,7 @@ public sealed class PostgreSqlCatalog : ICatalog
     public DatabaseKind Kind => DatabaseKind.PostgreSql;
 
     /// <inheritdoc />
-    public string TableListSql => """
+    public string TablesSql(string? schema) => """
         SELECT n.nspname, c.relname, obj_description(c.oid), c.reltuples, pg_total_relation_size(c.oid)
         FROM pg_class c
         INNER JOIN pg_namespace n ON n.oid = c.relnamespace
