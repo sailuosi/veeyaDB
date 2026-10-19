@@ -1,0 +1,354 @@
+using System.Collections.ObjectModel;
+using System.Data;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using VeeyaDB.Basis;
+using VeeyaDB.Core;
+
+namespace VeeyaDB.Entry.ViewModels;
+
+/// <summary>
+/// 主窗口的视图模型。
+/// </summary>
+public partial class MainViewModel : ObservableObject
+{
+    private readonly AppStore _store;
+    private readonly Dictionary<string, UserSession> _sessions = [];
+
+    /// <summary>
+    /// 创建主窗口视图模型并恢复上次打开的查询。
+    /// </summary>
+    public MainViewModel(AppStore store)
+    {
+        _store = store;
+        Settings = store.LoadSettings();
+        foreach (var profile in store.ListConnections())
+        {
+            Nodes.Add(new StructureNode { Profile = profile, Title = profile.Name });
+        }
+
+        foreach (var document in store.ListOpenDocuments())
+        {
+            Tabs.Add(new QueryTabViewModel(document));
+        }
+
+        var activeId = store.LoadActiveDocumentId();
+        SelectedTab = Tabs.FirstOrDefault(tab => tab.Document.Id == activeId) ?? Tabs.FirstOrDefault();
+    }
+
+    /// <summary>当前设置。</summary>
+    public AppSettings Settings { get; }
+
+    /// <summary>结构树。</summary>
+    public ObservableCollection<StructureNode> Nodes { get; } = [];
+
+    /// <summary>查询标签。</summary>
+    public ObservableCollection<QueryTabViewModel> Tabs { get; } = [];
+
+    /// <summary>选中的树节点。</summary>
+    [ObservableProperty]
+    private StructureNode? selectedNode;
+
+    /// <summary>选中的查询标签。</summary>
+    [ObservableProperty]
+    private QueryTabViewModel? selectedTab;
+
+    /// <summary>结构树搜索关键字。</summary>
+    [ObservableProperty]
+    private string searchText = string.Empty;
+
+    /// <summary>底部状态：耗时。</summary>
+    [ObservableProperty]
+    private string elapsedText = string.Empty;
+
+    /// <summary>底部状态：影响行数。</summary>
+    [ObservableProperty]
+    private string affectedText = string.Empty;
+
+    /// <summary>消息。</summary>
+    [ObservableProperty]
+    private string message = string.Empty;
+
+    /// <summary>当前结果，供网格绑定。</summary>
+    [ObservableProperty]
+    private DataView? resultView;
+
+    /// <summary>当前结果列，供表头和复制使用。</summary>
+    public IReadOnlyList<ResultColumn> ResultColumns { get; private set; } = [];
+
+    /// <summary>保存全部打开的脚本和活动标签。</summary>
+    public void Flush()
+    {
+        foreach (var tab in Tabs)
+        {
+            tab.Document.SqlText = tab.SqlText;
+            tab.Document.IsOpen = true;
+            tab.Document.UpdatedAt = DateTime.UtcNow;
+            _store.SaveDocument(tab.Document);
+        }
+
+        _store.SaveActiveDocumentId(SelectedTab?.Document.Id);
+        _store.SaveSettings(Settings);
+    }
+
+    /// <summary>展开连接节点时加载表。</summary>
+    public async Task LoadTablesAsync(StructureNode node)
+    {
+        if (node.Profile is null || node.Loaded)
+        {
+            return;
+        }
+
+        try
+        {
+            var session = OpenSession(node.Profile);
+            var tables = await session.ListTablesAsync(CancellationToken.None);
+            node.Children.Clear();
+            foreach (var table in tables)
+            {
+                if (!Matches(table))
+                {
+                    continue;
+                }
+
+                node.Children.Add(new StructureNode
+                {
+                    Parent = node,
+                    Table = table,
+                    Title = FormatTable(table),
+                    Loaded = true
+                });
+            }
+
+            node.Loaded = true;
+        }
+        catch (Exception ex)
+        {
+            Message = ex.Message;
+        }
+    }
+
+    /// <summary>按当前设置刷新已加载表节点的标题。</summary>
+    public void RefreshTableTitles()
+    {
+        foreach (var node in Nodes)
+        {
+            foreach (var child in node.Children)
+            {
+                if (child.Table is not null)
+                {
+                    child.Title = FormatTable(child.Table);
+                }
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void NewQuery()
+    {
+        var document = new QueryDocument();
+        _store.SaveDocument(document);
+        var tab = new QueryTabViewModel(document);
+        Tabs.Add(tab);
+        SelectedTab = tab;
+    }
+
+    [RelayCommand]
+    private void NewConnection()
+    {
+        var dialog = new ConnectionWindow();
+        if (dialog.ShowDialog() != true || dialog.Profile is null)
+        {
+            return;
+        }
+
+        _store.SaveConnection(dialog.Profile, Nodes.Count);
+        Nodes.Add(new StructureNode { Profile = dialog.Profile, Title = dialog.Profile.Name });
+    }
+
+    [RelayCommand]
+    private async Task ExecuteAsync()
+    {
+        if (SelectedTab is null)
+        {
+            return;
+        }
+
+        var profile = SelectedNode?.Owner ?? Nodes.FirstOrDefault()?.Profile;
+        if (profile is null)
+        {
+            Message = "先选择一个连接。";
+            return;
+        }
+
+        var confirmAll = true;
+        if (Settings.FetchMode == ResultFetchMode.All)
+        {
+            confirmAll = System.Windows.MessageBox.Show("取数方式是全部，可能一次载入很多行。继续执行？", "veeyaDB", System.Windows.MessageBoxButton.OKCancel) == System.Windows.MessageBoxResult.OK;
+            if (!confirmAll)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            SelectedTab.Document.SqlText = SelectedTab.SqlText;
+            SelectedTab.Document.UpdatedAt = DateTime.UtcNow;
+            _store.SaveDocument(SelectedTab.Document);
+            var session = OpenSession(profile);
+            var results = await session.ExecuteAsync(SelectedTab.SqlText, Settings, confirmAll, CancellationToken.None);
+            var table = results.LastOrDefault();
+            ShowResult(table);
+            if (table is not null)
+            {
+                ElapsedText = $"{table.Elapsed.TotalMilliseconds:0} ms";
+                AffectedText = table.Rewritten ? $"{table.AffectedRows} 行" : $"{table.AffectedRows} 行（未按取数方式改写）";
+                _store.AddHistory(profile.Id, SelectedTab.SqlText, (long)table.Elapsed.TotalMilliseconds, failed: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Message = ex is VeeyaException veeya ? veeya.Message : ex.Message;
+            try
+            {
+                _store.AddHistory(profile.Id, SelectedTab.SqlText, 0, failed: true);
+            }
+            catch
+            {
+                // 历史写入失败不挡住错误提示。
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void Cancel()
+    {
+        foreach (var session in _sessions.Values)
+        {
+            session.Cancel();
+        }
+
+        Message = "已取消等待。";
+    }
+
+    [RelayCommand]
+    private void ShowHistory()
+    {
+        var dialog = new HistoryWindow(_store.ListScripts());
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        if (dialog.Deleted is not null)
+        {
+            _store.DeleteDocument(dialog.Deleted.Id);
+            var open = Tabs.FirstOrDefault(tab => tab.Document.Id == dialog.Deleted.Id);
+            if (open is not null)
+            {
+                Tabs.Remove(open);
+            }
+        }
+
+        if (dialog.ScriptToOpen is not null)
+        {
+            var existing = Tabs.FirstOrDefault(tab => tab.Document.Id == dialog.ScriptToOpen.Id);
+            if (existing is null)
+            {
+                dialog.ScriptToOpen.IsOpen = true;
+                existing = new QueryTabViewModel(dialog.ScriptToOpen);
+                Tabs.Add(existing);
+            }
+
+            SelectedTab = existing;
+        }
+    }
+
+    [RelayCommand]
+    private void SetFetchMode(ResultFetchMode mode)
+    {
+        Settings.FetchMode = mode;
+        _store.SaveSettings(Settings);
+    }
+
+    [RelayCommand]
+    private void SetHeaderMode(ColumnHeaderMode mode)
+    {
+        Settings.ColumnHeaderMode = mode;
+        _store.SaveSettings(Settings);
+        OnPropertyChanged(nameof(Settings));
+    }
+
+    partial void OnSearchTextChanged(string value)
+    {
+        foreach (var node in Nodes)
+        {
+            if (!node.Loaded || node.Profile is null)
+            {
+                continue;
+            }
+
+            node.Loaded = false;
+            _ = LoadTablesAsync(node);
+        }
+    }
+
+    private UserSession OpenSession(ConnectionProfile profile)
+    {
+        if (_sessions.TryGetValue(profile.Id, out var existing))
+        {
+            return existing;
+        }
+
+        var session = UserSession.Open(profile);
+        _sessions[profile.Id] = session;
+        return session;
+    }
+
+    private bool Matches(TableNode table)
+    {
+        if (string.IsNullOrWhiteSpace(SearchText))
+        {
+            return true;
+        }
+
+        return table.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase)
+            || table.Comment.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string FormatTable(TableNode table)
+    {
+        var extra = Settings.TableNodeExtra switch
+        {
+            TableNodeExtra.Comment => table.Comment,
+            TableNodeExtra.Size => table.SizeBytes is null ? "—" : $"{table.SizeBytes.Value / 1024.0:0} KB",
+            _ => table.RowCount is null ? string.Empty : table.RowCountEstimated ? $"{table.RowCount}（估算）" : table.RowCount.ToString()
+        };
+        var name = string.IsNullOrEmpty(table.Schema) ? table.Name : $"{table.Schema}.{table.Name}";
+        return string.IsNullOrEmpty(extra) ? name : $"{name}  {extra}";
+    }
+
+    private void ShowResult(ResultTable? table)
+    {
+        ResultColumns = table?.Columns ?? [];
+        if (table is null || table.Columns.Count == 0)
+        {
+            ResultView = null;
+            return;
+        }
+
+        var data = new DataTable();
+        foreach (var column in table.Columns)
+        {
+            data.Columns.Add(column.Name, typeof(object));
+        }
+
+        foreach (var row in table.Rows)
+        {
+            data.Rows.Add(row.ToArray());
+        }
+
+        ResultView = data.DefaultView;
+    }
+}

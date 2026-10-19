@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VeeyaDB.Basis/VeeyaDB.Basis.csproj" />
+    <Project Path="src/VeeyaDB.Core/VeeyaDB.Core.csproj" />
+    <Project Path="src/VeeyaDB.Entry/VeeyaDB.Entry.csproj" />
+    <Project Path="src/VeeyaDB.Ext/VeeyaDB.Ext.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/VeeyaDB.Core.Tests/VeeyaDB.Core.Tests.csproj" />
+  </Folder>
+</Solution>

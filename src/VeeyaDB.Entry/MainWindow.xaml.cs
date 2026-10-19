@@ -1,0 +1,157 @@
+﻿using System.Data;
+using System.Text;
+using System.Windows.Controls;
+using VeeyaDB.Basis;
+using VeeyaDB.Entry.ViewModels;
+
+namespace VeeyaDB.Entry;
+
+/// <summary>
+/// 主窗口。代码隐藏只转发编辑器和网格做不到的事件。
+/// </summary>
+public partial class MainWindow : Window
+{
+    private readonly MainViewModel _model;
+    private QueryTabViewModel? _editing;
+
+    /// <summary>
+    /// 使用已经装好的视图模型创建主窗口。
+    /// </summary>
+    public MainWindow(MainViewModel model)
+    {
+        _model = model;
+        InitializeComponent();
+        DataContext = model;
+        Editor.TextChanged += (_, _) =>
+        {
+            if (_editing is not null)
+            {
+                _editing.SqlText = Editor.Text;
+            }
+        };
+        LoadEditor(model.SelectedTab);
+    }
+
+    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_editing is not null)
+        {
+            _editing.SqlText = Editor.Text;
+        }
+
+        _model.Flush();
+    }
+
+    private async void OnNodeExpanded(object sender, RoutedEventArgs e)
+    {
+        if (sender is TreeViewItem item && item.DataContext is StructureNode node)
+        {
+            await _model.LoadTablesAsync(node);
+        }
+    }
+
+    private void OnNodeSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        _model.SelectedNode = e.NewValue as StructureNode;
+    }
+
+    private void OnTabChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_editing is not null)
+        {
+            _editing.SqlText = Editor.Text;
+        }
+
+        LoadEditor(_model.SelectedTab);
+    }
+
+    private void LoadEditor(QueryTabViewModel? tab)
+    {
+        _editing = null;
+        Editor.Text = tab?.SqlText ?? string.Empty;
+        _editing = tab;
+    }
+
+    private void OpenGear(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.ContextMenu is not null)
+        {
+            button.ContextMenu.PlacementTarget = button;
+            button.ContextMenu.IsOpen = true;
+        }
+    }
+
+    private void OnGeneratingColumn(object? sender, DataGridAutoGeneratingColumnEventArgs e)
+    {
+        var column = _model.ResultColumns.FirstOrDefault(item => item.Name == e.PropertyName);
+        e.Column.Header = FormatHeader(column?.Name ?? e.PropertyName, column?.Comment);
+    }
+
+    private string FormatHeader(string name, string? comment)
+    {
+        var hasComment = !string.IsNullOrWhiteSpace(comment);
+        return _model.Settings.ColumnHeaderMode switch
+        {
+            ColumnHeaderMode.Comment => hasComment ? comment! : name,
+            ColumnHeaderMode.EnglishAndComment => hasComment ? $"{name}（{comment}）" : name,
+            _ => name
+        };
+    }
+
+    private void UsePage(object sender, RoutedEventArgs e) => _model.SetFetchModeCommand.Execute(ResultFetchMode.Page);
+
+    private void UseTop(object sender, RoutedEventArgs e)
+    {
+        _model.SetFetchModeCommand.Execute(ResultFetchMode.TopN);
+    }
+
+    private void UseAll(object sender, RoutedEventArgs e) => _model.SetFetchModeCommand.Execute(ResultFetchMode.All);
+
+    private void UseEnglish(object sender, RoutedEventArgs e) => _model.SetHeaderModeCommand.Execute(ColumnHeaderMode.English);
+
+    private void UseBoth(object sender, RoutedEventArgs e) => _model.SetHeaderModeCommand.Execute(ColumnHeaderMode.EnglishAndComment);
+
+    private void UseChinese(object sender, RoutedEventArgs e) => _model.SetHeaderModeCommand.Execute(ColumnHeaderMode.Comment);
+
+    private void CopyColumnName(object sender, RoutedEventArgs e)
+    {
+        if (ResultGrid.CurrentColumn is DataGridBoundColumn column && column.Binding is System.Windows.Data.Binding binding)
+        {
+            Clipboard.SetText(binding.Path.Path);
+        }
+    }
+
+    private void CopyCell(object sender, RoutedEventArgs e)
+    {
+        if (ResultGrid.CurrentItem is DataRowView row && ResultGrid.CurrentColumn is DataGridBoundColumn column && column.Binding is System.Windows.Data.Binding binding)
+        {
+            var value = row[binding.Path.Path];
+            Clipboard.SetText(value is DBNull or null ? string.Empty : Convert.ToString(value) ?? string.Empty);
+        }
+    }
+
+    private void CopyRow(object sender, RoutedEventArgs e) => CopyCurrentRow(includeHeader: false);
+
+    private void CopyRowWithHeader(object sender, RoutedEventArgs e) => CopyCurrentRow(includeHeader: true);
+
+    private void CopyCurrentRow(bool includeHeader)
+    {
+        if (ResultGrid.CurrentItem is not DataRowView row)
+        {
+            return;
+        }
+
+        var builder = new StringBuilder();
+        if (includeHeader)
+        {
+            builder.AppendLine(string.Join('\t', ResultGrid.Columns.Select(column => column.Header?.ToString())));
+        }
+
+        var cells = ResultGrid.Columns
+            .OfType<DataGridBoundColumn>()
+            .Select(column => ((System.Windows.Data.Binding)column.Binding).Path.Path)
+            .Select(name => row[name] is DBNull or null ? string.Empty : Convert.ToString(row[name]));
+        builder.Append(string.Join('\t', cells));
+        Clipboard.SetText(builder.ToString());
+    }
+}

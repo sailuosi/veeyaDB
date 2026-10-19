@@ -1,0 +1,94 @@
+﻿<Window x:Class="VeeyaDB.Entry.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:avalon="http://icsharpcode.net/sharpdevelop/avalonedit"
+        xmlns:basis="clr-namespace:VeeyaDB.Basis;assembly=VeeyaDB.Basis"
+        Title="veeyaDB" Height="760" Width="1200"
+        Closing="OnClosing">
+    <DockPanel>
+        <basis:AppToolBar DockPanel.Dock="Top" />
+        <StatusBar DockPanel.Dock="Bottom">
+            <TextBlock Text="{Binding ElapsedText}" Margin="8,0" />
+            <TextBlock Text="{Binding AffectedText}" Margin="8,0" />
+            <TextBlock Text="{Binding Message}" Margin="8,0" />
+        </StatusBar>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBox DockPanel.Dock="Top" Margin="0,0,0,8"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="按英文名或中文名搜索" />
+                <TreeView ItemsSource="{Binding Nodes}" SelectedItemChanged="OnNodeSelected">
+                    <TreeView.ItemTemplate>
+                        <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                            <TextBlock Text="{Binding Title}" />
+                        </HierarchicalDataTemplate>
+                    </TreeView.ItemTemplate>
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem">
+                            <EventSetter Event="Expanded" Handler="OnNodeExpanded" />
+                        </Style>
+                    </TreeView.ItemContainerStyle>
+                </TreeView>
+            </DockPanel>
+            <Grid Grid.Column="1" Margin="0,8,8,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="5" />
+                    <RowDefinition Height="260" />
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0">
+                    <TabControl DockPanel.Dock="Top" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" SelectionChanged="OnTabChanged">
+                        <TabControl.Template>
+                            <ControlTemplate TargetType="TabControl">
+                                <TabPanel IsItemsHost="True" />
+                            </ControlTemplate>
+                        </TabControl.Template>
+                        <TabControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Title}" />
+                            </DataTemplate>
+                        </TabControl.ItemTemplate>
+                        <TabControl.ContentTemplate>
+                            <DataTemplate />
+                        </TabControl.ContentTemplate>
+                    </TabControl>
+                    <avalon:TextEditor x:Name="Editor" FontFamily="Consolas" FontSize="14" ShowLineNumbers="True" />
+                </DockPanel>
+                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" />
+                <DockPanel Grid.Row="2">
+                    <ToolBar DockPanel.Dock="Top">
+                        <Button Content="⚙" ToolTip="取数方式与列名" Click="OpenGear">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="翻页" Click="UsePage" />
+                                    <MenuItem Header="前 n 条" Click="UseTop" />
+                                    <MenuItem Header="全部" Click="UseAll" />
+                                    <Separator />
+                                    <MenuItem Header="列名：英文" Click="UseEnglish" />
+                                    <MenuItem Header="列名：英文 + 中文" Click="UseBoth" />
+                                    <MenuItem Header="列名：中文" Click="UseChinese" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </ToolBar>
+                    <DataGrid x:Name="ResultGrid" ItemsSource="{Binding ResultView}" AutoGenerateColumns="True"
+                              IsReadOnly="True" CanUserAddRows="False"
+                              AutoGeneratingColumn="OnGeneratingColumn">
+                        <DataGrid.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="复制列名" Click="CopyColumnName" />
+                                <MenuItem Header="复制单元格值" Click="CopyCell" />
+                                <MenuItem Header="复制行数据" Click="CopyRow" />
+                                <MenuItem Header="复制行数据和表头" Click="CopyRowWithHeader" />
+                            </ContextMenu>
+                        </DataGrid.ContextMenu>
+                    </DataGrid>
+                </DockPanel>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

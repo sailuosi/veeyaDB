@@ -1,0 +1,11 @@
+<UserControl x:Class="VeeyaDB.Basis.AppToolBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ToolBar ToolBarTray.IsLocked="True">
+        <Button Content="新建连接" Command="{Binding NewConnectionCommand}" />
+        <Button Content="新建查询" Command="{Binding NewQueryCommand}" />
+        <Button Content="执行" Command="{Binding ExecuteCommand}" />
+        <Button Content="取消" Command="{Binding CancelCommand}" />
+        <Button Content="历史 SQL" Command="{Binding ShowHistoryCommand}" />
+    </ToolBar>
+</UserControl>
