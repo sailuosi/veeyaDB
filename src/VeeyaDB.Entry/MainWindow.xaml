@@ -5,6 +5,13 @@
         xmlns:basis="clr-namespace:VeeyaDB.Basis;assembly=VeeyaDB.Basis"
         Title="veeyaDB" Height="760" Width="1200"
         Closing="OnClosing">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/Tree.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
     <DockPanel>
         <basis:AppToolBar DockPanel.Dock="Top" />
         <StatusBar DockPanel.Dock="Bottom">
@@ -17,23 +24,69 @@
                 <ColumnDefinition Width="280" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <DockPanel Grid.Column="0" Margin="8">
-                <TextBox DockPanel.Dock="Top" Margin="0,0,0,8"
-                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="按英文名或中文名搜索" />
-                <TreeView ItemsSource="{Binding Nodes}" SelectedItemChanged="OnNodeSelected">
-                    <TreeView.ItemTemplate>
-                        <HierarchicalDataTemplate ItemsSource="{Binding Children}">
-                            <TextBlock Text="{Binding Title}" />
-                        </HierarchicalDataTemplate>
-                    </TreeView.ItemTemplate>
-                    <TreeView.ItemContainerStyle>
-                        <Style TargetType="TreeViewItem">
-                            <EventSetter Event="Expanded" Handler="OnNodeExpanded" />
-                        </Style>
-                    </TreeView.ItemContainerStyle>
-                </TreeView>
-            </DockPanel>
+            <Border Grid.Column="0" Background="#F6F7F9" BorderBrush="#E4E8EC" BorderThickness="0,0,1,0">
+                <DockPanel Margin="10,10,6,8">
+                    <TextBox DockPanel.Dock="Top" Margin="0,0,4,8"
+                             Style="{StaticResource TreeSearchBox}"
+                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="按英文名或中文名搜索" />
+                    <TreeView ItemsSource="{Binding Nodes}" SelectedItemChanged="OnNodeSelected"
+                              Background="Transparent" BorderThickness="0" Padding="0">
+                        <TreeView.ItemTemplate>
+                            <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                    Content="{Binding}" ContentTemplate="{StaticResource DatabaseIcon}">
+                                        <ContentControl.Style>
+                                            <Style TargetType="ContentControl">
+                                                <Setter Property="ContentTemplate" Value="{StaticResource DatabaseIcon}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="SqlServer">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource SqlServerIcon}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="MySql">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource MySqlIcon}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="PostgreSql">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource PostgreSqlIcon}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="Sqlite">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource SqliteIcon}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="Table">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource TableIcon}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="Loading">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource LoadingIcon}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ContentControl.Style>
+                                    </ContentControl>
+                                    <TextBlock Text="{Binding Title}" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#1F2933" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaceholder}" Value="True">
+                                                        <Setter Property="Foreground" Value="#8B97A3" />
+                                                        <Setter Property="FontStyle" Value="Italic" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </HierarchicalDataTemplate>
+                        </TreeView.ItemTemplate>
+                        <TreeView.ItemContainerStyle>
+                            <Style TargetType="TreeViewItem" BasedOn="{StaticResource StructureTreeItem}">
+                                <EventSetter Event="Expanded" Handler="OnNodeExpanded" />
+                            </Style>
+                        </TreeView.ItemContainerStyle>
+                    </TreeView>
+                </DockPanel>
+            </Border>
             <Grid Grid.Column="1" Margin="0,8,8,8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />

@@ -27,6 +27,37 @@ public sealed class StructureNode
     /// <summary>节点标题。</summary>
     public string Title { get; set; } = string.Empty;
 
+    /// <summary>图标种类：数据库产品、库、表或加载占位。</summary>
+    public string IconKind
+    {
+        get
+        {
+            if (IsPlaceholder)
+            {
+                return "Loading";
+            }
+
+            if (Table is not null)
+            {
+                return "Table";
+            }
+
+            if (SchemaName is not null)
+            {
+                return "Database";
+            }
+
+            return Profile?.Kind switch
+            {
+                DatabaseKind.SqlServer => "SqlServer",
+                DatabaseKind.MySql => "MySql",
+                DatabaseKind.PostgreSql => "PostgreSql",
+                DatabaseKind.Sqlite => "Sqlite",
+                _ => "Database"
+            };
+        }
+    }
+
     /// <summary>父节点。</summary>
     public StructureNode? Parent { get; init; }
 
