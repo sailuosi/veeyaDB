@@ -11,7 +11,7 @@ public class AppStoreTests
         var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".db");
         try
         {
-            using var store = new AppStore(file);
+            var store = new AppStore(file);
             store.Initialize();
             var profile = new ConnectionProfile
             {
@@ -26,6 +26,7 @@ public class AppStoreTests
 
             var loaded = store.ListConnections().Single();
             Assert.Equal("secret", loaded.Password);
+            Assert.Equal(DBCash.DynamicStart, loaded.Slot);
             Assert.Equal("SELECT 1", store.ListOpenDocuments().Single().SqlText);
 
             store.DeleteDocument(document.Id);

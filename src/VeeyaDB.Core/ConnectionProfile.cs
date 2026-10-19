@@ -45,4 +45,7 @@ public sealed class ConnectionProfile
 
     /// <summary>上次使用的数据库。</summary>
     public string LastDatabase { get; set; } = string.Empty;
+
+    /// <summary>动态连接位编号，从 100 开始。0 表示尚未分配。</summary>
+    public int Slot { get; set; }
 }

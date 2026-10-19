@@ -8,4 +8,8 @@
     <RootNamespace>VeeyaDB.Basis</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\moo-sqlm\mooSQL2024\ext\mooSQL.Ext.csproj" AdditionalProperties="TargetFramework=net10.0" />
+  </ItemGroup>
+
 </Project>

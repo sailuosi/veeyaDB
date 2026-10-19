@@ -1,35 +1,27 @@
-using Microsoft.Data.Sqlite;
+using System.Data;
+using System.Globalization;
+using mooSQL.data;
 using VeeyaDB.Basis;
 
 namespace VeeyaDB.Core;
 
 /// <summary>
-/// 程序目录中的 SQLite 配置库。
+/// 程序目录中的 SQLite 配置库，固定使用 0 号连接位。
 /// </summary>
-public sealed class AppStore : IDisposable
+public sealed class AppStore
 {
-    private readonly SqliteConnection _connection;
-
     /// <summary>
-    /// 打开或创建配置库。
+    /// 打开或创建配置库，并挂到 0 号连接位。
     /// </summary>
     public AppStore(string databaseFile)
     {
-        var directory = Path.GetDirectoryName(databaseFile);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        _connection = new SqliteConnection($"Data Source={databaseFile}");
-        _connection.Open();
+        DBCash.MountConfig(databaseFile);
     }
 
-    /// <summary>创建表。</summary>
+    /// <summary>创建表，并给旧数据补上连接位编号。</summary>
     public void Initialize()
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
+        Execute("""
             CREATE TABLE IF NOT EXISTS connection (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -44,8 +36,11 @@ public sealed class AppStore : IDisposable
                 is_read_only INTEGER NOT NULL,
                 group_name TEXT,
                 last_database TEXT,
-                sort_order INTEGER NOT NULL
-            );
+                sort_order INTEGER NOT NULL,
+                slot INTEGER
+            )
+            """);
+        Execute("""
             CREATE TABLE IF NOT EXISTS query_document (
                 id TEXT PRIMARY KEY,
                 connection_id TEXT,
@@ -53,16 +48,22 @@ public sealed class AppStore : IDisposable
                 is_open INTEGER NOT NULL,
                 sort_order INTEGER NOT NULL,
                 updated_at TEXT NOT NULL
-            );
+            )
+            """);
+        Execute("""
             CREATE TABLE IF NOT EXISTS workspace (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 active_connection_id TEXT,
                 active_document_id TEXT
-            );
+            )
+            """);
+        Execute("""
             CREATE TABLE IF NOT EXISTS setting (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
-            );
+            )
+            """);
+        Execute("""
             CREATE TABLE IF NOT EXISTS query_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 connection_id TEXT,
@@ -70,78 +71,73 @@ public sealed class AppStore : IDisposable
                 elapsed_ms INTEGER,
                 failed INTEGER NOT NULL,
                 sql_text TEXT NOT NULL
-            );
-            """;
-        cmd.ExecuteNonQuery();
+            )
+            """);
+        EnsureSlotColumn();
     }
 
     /// <summary>读取全部连接位。</summary>
     public IReadOnlyList<ConnectionProfile> ListConnections()
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT id, name, db_kind, host, port, database_name, file_path, user_name, password, integrated_security, is_read_only, group_name, last_database FROM connection ORDER BY sort_order, name";
-        using var reader = cmd.ExecuteReader();
+        var table = Kit().exeQuery("SELECT id, name, db_kind, host, port, database_name, file_path, user_name, password, integrated_security, is_read_only, group_name, last_database, slot FROM connection ORDER BY slot, name");
         var list = new List<ConnectionProfile>();
-        while (reader.Read())
+        foreach (DataRow row in table.Rows)
         {
             list.Add(new ConnectionProfile
             {
-                Id = reader.GetString(0),
-                Name = reader.GetString(1),
-                Kind = Enum.Parse<DatabaseKind>(reader.GetString(2)),
-                Host = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
-                Port = reader.IsDBNull(4) ? 0 : reader.GetInt32(4),
-                DatabaseName = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
-                FilePath = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
-                UserName = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
-                Password = reader.IsDBNull(8) ? string.Empty : SecretProtector.Unprotect((byte[])reader.GetValue(8)),
-                IntegratedSecurity = reader.GetInt32(9) == 1,
-                IsReadOnly = reader.GetInt32(10) == 1,
-                GroupName = reader.IsDBNull(11) ? string.Empty : reader.GetString(11),
-                LastDatabase = reader.IsDBNull(12) ? string.Empty : reader.GetString(12)
+                Id = Text(row, "id"),
+                Name = Text(row, "name"),
+                Kind = Enum.Parse<DatabaseKind>(Text(row, "db_kind")),
+                Host = Text(row, "host"),
+                Port = Int(row, "port"),
+                DatabaseName = Text(row, "database_name"),
+                FilePath = Text(row, "file_path"),
+                UserName = Text(row, "user_name"),
+                Password = Bytes(row, "password") is { Length: > 0 } password ? SecretProtector.Unprotect(password) : string.Empty,
+                IntegratedSecurity = Int(row, "integrated_security") == 1,
+                IsReadOnly = Int(row, "is_read_only") == 1,
+                GroupName = Text(row, "group_name"),
+                LastDatabase = Text(row, "last_database"),
+                Slot = Int(row, "slot")
             });
         }
 
         return list;
     }
 
-    /// <summary>插入或更新连接位。</summary>
+    /// <summary>插入或更新连接位。没有编号时从 100 起分配。</summary>
     public void SaveConnection(ConnectionProfile profile, int sortOrder)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO connection (id, name, db_kind, host, port, database_name, file_path, user_name, password, integrated_security, is_read_only, group_name, last_database, sort_order)
-            VALUES ($id, $name, $kind, $host, $port, $database, $file, $user, $password, $integrated, $readOnly, $group, $last, $sort)
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                db_kind = excluded.db_kind,
-                host = excluded.host,
-                port = excluded.port,
-                database_name = excluded.database_name,
-                file_path = excluded.file_path,
-                user_name = excluded.user_name,
-                password = excluded.password,
-                integrated_security = excluded.integrated_security,
-                is_read_only = excluded.is_read_only,
-                group_name = excluded.group_name,
-                last_database = excluded.last_database,
-                sort_order = excluded.sort_order
-            """;
-        cmd.Parameters.AddWithValue("$id", profile.Id);
-        cmd.Parameters.AddWithValue("$name", profile.Name);
-        cmd.Parameters.AddWithValue("$kind", profile.Kind.ToString());
-        cmd.Parameters.AddWithValue("$host", profile.Host);
-        cmd.Parameters.AddWithValue("$port", profile.Port);
-        cmd.Parameters.AddWithValue("$database", profile.DatabaseName);
-        cmd.Parameters.AddWithValue("$file", profile.FilePath);
-        cmd.Parameters.AddWithValue("$user", profile.UserName);
-        cmd.Parameters.AddWithValue("$password", string.IsNullOrEmpty(profile.Password) ? DBNull.Value : SecretProtector.Protect(profile.Password));
-        cmd.Parameters.AddWithValue("$integrated", profile.IntegratedSecurity ? 1 : 0);
-        cmd.Parameters.AddWithValue("$readOnly", profile.IsReadOnly ? 1 : 0);
-        cmd.Parameters.AddWithValue("$group", profile.GroupName);
-        cmd.Parameters.AddWithValue("$last", profile.LastDatabase);
-        cmd.Parameters.AddWithValue("$sort", sortOrder);
-        cmd.ExecuteNonQuery();
+        if (profile.Slot < DBCash.DynamicStart)
+        {
+            profile.Slot = NextSlot();
+        }
+
+        var password = string.IsNullOrEmpty(profile.Password) ? null : SecretProtector.Protect(profile.Password);
+        var existing = Kit().select("id").from("connection").where("id", profile.Id).query();
+        var kit = Kit().setTable("connection")
+            .set("name", profile.Name)
+            .set("db_kind", profile.Kind.ToString())
+            .set("host", profile.Host)
+            .set("port", profile.Port)
+            .set("database_name", profile.DatabaseName)
+            .set("file_path", profile.FilePath)
+            .set("user_name", profile.UserName)
+            .set("password", password ?? (object)DBNull.Value)
+            .set("integrated_security", profile.IntegratedSecurity ? 1 : 0)
+            .set("is_read_only", profile.IsReadOnly ? 1 : 0)
+            .set("group_name", profile.GroupName)
+            .set("last_database", profile.LastDatabase)
+            .set("sort_order", sortOrder)
+            .set("slot", profile.Slot);
+        if (existing.Rows.Count == 0)
+        {
+            kit.set("id", profile.Id).doInsert();
+        }
+        else
+        {
+            kit.where("id", profile.Id).doUpdate();
+        }
     }
 
     /// <summary>读取仍打开的查询脚本。</summary>
@@ -159,45 +155,37 @@ public sealed class AppStore : IDisposable
     /// <summary>插入或更新查询脚本。</summary>
     public void SaveDocument(QueryDocument document)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO query_document (id, connection_id, sql_text, is_open, sort_order, updated_at)
-            VALUES ($id, $connection, $sql, $open, $sort, $updated)
-            ON CONFLICT(id) DO UPDATE SET
-                connection_id = excluded.connection_id,
-                sql_text = excluded.sql_text,
-                is_open = excluded.is_open,
-                sort_order = excluded.sort_order,
-                updated_at = excluded.updated_at
-            """;
-        cmd.Parameters.AddWithValue("$id", document.Id);
-        cmd.Parameters.AddWithValue("$connection", (object?)document.ConnectionId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$sql", document.SqlText);
-        cmd.Parameters.AddWithValue("$open", document.IsOpen ? 1 : 0);
-        cmd.Parameters.AddWithValue("$sort", document.SortOrder);
-        cmd.Parameters.AddWithValue("$updated", document.UpdatedAt.ToString("O"));
-        cmd.ExecuteNonQuery();
+        var existing = Kit().select("id").from("query_document").where("id", document.Id).query();
+        var kit = Kit().setTable("query_document")
+            .set("connection_id", (object?)document.ConnectionId ?? DBNull.Value)
+            .set("sql_text", document.SqlText)
+            .set("is_open", document.IsOpen ? 1 : 0)
+            .set("sort_order", document.SortOrder)
+            .set("updated_at", document.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
+        if (existing.Rows.Count == 0)
+        {
+            kit.set("id", document.Id).doInsert();
+        }
+        else
+        {
+            kit.where("id", document.Id).doUpdate();
+        }
     }
 
     /// <summary>删除一条查询脚本。</summary>
     public void DeleteDocument(string id)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "DELETE FROM query_document WHERE id = $id";
-        cmd.Parameters.AddWithValue("$id", id);
-        cmd.ExecuteNonQuery();
+        Kit().setTable("query_document").where("id", id).doDelete();
     }
 
     /// <summary>读取设置。没有记录时返回默认值。</summary>
     public AppSettings LoadSettings()
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT key, value FROM setting";
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        var table = Kit().exeQuery("SELECT key, value FROM setting");
+        foreach (DataRow row in table.Rows)
         {
-            map[reader.GetString(0)] = reader.GetString(1);
+            map[Text(row, "key")] = Text(row, "value");
         }
 
         var settings = new AppSettings();
@@ -254,56 +242,90 @@ public sealed class AppStore : IDisposable
     /// <summary>读取上次活动的查询标签。</summary>
     public string? LoadActiveDocumentId()
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT active_document_id FROM workspace WHERE id = 1";
-        var value = cmd.ExecuteScalar();
-        return value is string text && text.Length > 0 ? text : null;
+        var table = Kit().exeQuery("SELECT active_document_id FROM workspace WHERE id = 1");
+        if (table.Rows.Count == 0)
+        {
+            return null;
+        }
+
+        var text = Text(table.Rows[0], "active_document_id");
+        return text.Length == 0 ? null : text;
     }
 
     /// <summary>记下当前活动标签。</summary>
     public void SaveActiveDocumentId(string? documentId)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO workspace (id, active_document_id) VALUES (1, $id)
-            ON CONFLICT(id) DO UPDATE SET active_document_id = excluded.active_document_id
-            """;
-        cmd.Parameters.AddWithValue("$id", (object?)documentId ?? DBNull.Value);
-        cmd.ExecuteNonQuery();
+        var existing = Kit().select("id").from("workspace").where("id", 1).query();
+        if (existing.Rows.Count == 0)
+        {
+            Kit().setTable("workspace").set("id", 1).set("active_document_id", (object?)documentId ?? DBNull.Value).doInsert();
+        }
+        else
+        {
+            Kit().setTable("workspace").set("active_document_id", (object?)documentId ?? DBNull.Value).where("id", 1).doUpdate();
+        }
     }
 
-    /// <summary>追加一条执行历史。失败时由调用方决定是否忽略。</summary>
+    /// <summary>追加一条执行历史。</summary>
     public void AddHistory(string? connectionId, string sql, long elapsedMs, bool failed)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "INSERT INTO query_history (connection_id, executed_at, elapsed_ms, failed, sql_text) VALUES ($connection, $at, $elapsed, $failed, $sql)";
-        cmd.Parameters.AddWithValue("$connection", (object?)connectionId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("O"));
-        cmd.Parameters.AddWithValue("$elapsed", elapsedMs);
-        cmd.Parameters.AddWithValue("$failed", failed ? 1 : 0);
-        cmd.Parameters.AddWithValue("$sql", sql);
-        cmd.ExecuteNonQuery();
+        Kit().setTable("query_history")
+            .set("connection_id", (object?)connectionId ?? DBNull.Value)
+            .set("executed_at", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture))
+            .set("elapsed_ms", elapsedMs)
+            .set("failed", failed ? 1 : 0)
+            .set("sql_text", sql)
+            .doInsert();
     }
 
-    /// <inheritdoc />
-    public void Dispose() => _connection.Dispose();
+    private void EnsureSlotColumn()
+    {
+        var info = Kit().exeQuery("PRAGMA table_info(connection)");
+        var hasSlot = false;
+        foreach (DataRow row in info.Rows)
+        {
+            if (string.Equals(Text(row, "name"), "slot", StringComparison.OrdinalIgnoreCase))
+            {
+                hasSlot = true;
+                break;
+            }
+        }
+
+        if (!hasSlot)
+        {
+            Execute("ALTER TABLE connection ADD COLUMN slot INTEGER");
+        }
+
+        var missing = Kit().exeQuery("SELECT id FROM connection WHERE slot IS NULL OR slot < 100 ORDER BY sort_order, name");
+        var next = NextSlot();
+        foreach (DataRow row in missing.Rows)
+        {
+            Kit().setTable("connection").set("slot", next).where("id", Text(row, "id")).doUpdate();
+            next++;
+        }
+    }
+
+    private int NextSlot()
+    {
+        var table = Kit().exeQuery("SELECT MAX(slot) AS slot FROM connection");
+        var max = table.Rows.Count == 0 ? 0 : Int(table.Rows[0], "slot");
+        return max < DBCash.DynamicStart ? DBCash.DynamicStart : max + 1;
+    }
 
     private IReadOnlyList<QueryDocument> ListDocuments(string sql)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = sql;
-        using var reader = cmd.ExecuteReader();
+        var table = Kit().exeQuery(sql);
         var list = new List<QueryDocument>();
-        while (reader.Read())
+        foreach (DataRow row in table.Rows)
         {
             list.Add(new QueryDocument
             {
-                Id = reader.GetString(0),
-                ConnectionId = reader.IsDBNull(1) ? null : reader.GetString(1),
-                SqlText = reader.GetString(2),
-                IsOpen = reader.GetInt32(3) == 1,
-                SortOrder = reader.GetInt32(4),
-                UpdatedAt = DateTime.Parse(reader.GetString(5), null, System.Globalization.DateTimeStyles.RoundtripKind)
+                Id = Text(row, "id"),
+                ConnectionId = Text(row, "connection_id") is { Length: > 0 } connection ? connection : null,
+                SqlText = Text(row, "sql_text"),
+                IsOpen = Int(row, "is_open") == 1,
+                SortOrder = Int(row, "sort_order"),
+                UpdatedAt = DateTime.Parse(Text(row, "updated_at"), null, DateTimeStyles.RoundtripKind)
             });
         }
 
@@ -312,13 +334,34 @@ public sealed class AppStore : IDisposable
 
     private void SaveSetting(string key, string value)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO setting (key, value) VALUES ($key, $value)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            """;
-        cmd.Parameters.AddWithValue("$key", key);
-        cmd.Parameters.AddWithValue("$value", value);
-        cmd.ExecuteNonQuery();
+        var existing = Kit().select("key").from("setting").where("key", key).query();
+        if (existing.Rows.Count == 0)
+        {
+            Kit().setTable("setting").set("key", key).set("value", value).doInsert();
+        }
+        else
+        {
+            Kit().setTable("setting").set("value", value).where("key", key).doUpdate();
+        }
+    }
+
+    private static SQLBuilder Kit() => DBCash.useSQL(DBCash.ConfigPosition);
+
+    private static void Execute(string sql) => Kit().exeNonQuery(sql);
+
+    private static string Text(DataRow row, string column) =>
+        row.IsNull(column) ? string.Empty : Convert.ToString(row[column]) ?? string.Empty;
+
+    private static int Int(DataRow row, string column) =>
+        row.IsNull(column) ? 0 : Convert.ToInt32(row[column], CultureInfo.InvariantCulture);
+
+    private static byte[]? Bytes(DataRow row, string column)
+    {
+        if (row.IsNull(column))
+        {
+            return null;
+        }
+
+        return row[column] as byte[];
     }
 }

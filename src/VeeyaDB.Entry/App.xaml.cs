@@ -23,9 +23,5 @@ public partial class App : Application
     }
 
     /// <inheritdoc />
-    protected override void OnExit(ExitEventArgs e)
-    {
-        _store?.Dispose();
-        base.OnExit(e);
-    }
+    protected override void OnExit(ExitEventArgs e) => base.OnExit(e);
 }

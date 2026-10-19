@@ -1,3 +1,4 @@
+using System.Data;
 using System.Diagnostics;
 using mooSQL.data;
 using VeeyaDB.Basis;
@@ -10,22 +11,25 @@ namespace VeeyaDB.Core;
 public sealed class UserSession : IDisposable
 {
     private readonly DBInstance _database;
-    private readonly ICatalog _catalog;
     private CancellationTokenSource? _current;
 
     private UserSession(ConnectionProfile profile, DBInstance database)
     {
         Profile = profile;
         _database = database;
-        _catalog = Catalogs.For(profile.Kind);
     }
 
     /// <summary>打开这个会话时使用的连接位。</summary>
     public ConnectionProfile Profile { get; }
 
-    /// <summary>按连接位创建会话。</summary>
+    /// <summary>按已分配的连接位登记并打开会话。</summary>
     public static UserSession Open(ConnectionProfile profile)
     {
+        if (profile.Slot < DBCash.DynamicStart)
+        {
+            throw new VeeyaException("连接", "这条连接还没有分配连接位。");
+        }
+
         var config = new DataBase
         {
             name = profile.Name,
@@ -34,28 +38,54 @@ public sealed class UserSession : IDisposable
             databaseName = string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase,
             writable = !profile.IsReadOnly
         };
-        var cash = new DBInsCash
-        {
-            dialectFactory = new DialectFactory()
-        };
-        return new UserSession(profile, cash.buildInstance(config));
+        DBCash.Mount(profile.Slot, config);
+        return new UserSession(profile, DBCash.Get(profile.Slot));
     }
 
     /// <summary>读取指定库的表。schema 为空时使用会话当前库。</summary>
     public async Task<IReadOnlyList<TableNode>> ListTablesAsync(string? schema, CancellationToken cancellationToken)
     {
-        var rows = await QueryAsync(_catalog.TablesSql(schema), cancellationToken);
-        return rows.Select(row => _catalog.ReadTable(row)).ToList();
+        var sql = _database.dialect.sentence.GetTableInfoListSql;
+        if (!string.IsNullOrWhiteSpace(schema))
+        {
+            var literal = "'" + schema.Replace("'", "''", StringComparison.Ordinal) + "'";
+            sql = sql.Replace("(select database())", literal, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var tables = await _database.useSQL().exeQueryAsync<DbTableInfo>(new SQLCmd(sql));
+        cancellationToken.ThrowIfCancellationRequested();
+        return tables
+            .Where(table => !string.IsNullOrWhiteSpace(table.Name))
+            .Select(table => new TableNode
+            {
+                Name = table.Name,
+                Schema = table.Schema ?? string.Empty,
+                Comment = table.Comment ?? string.Empty
+            })
+            .ToList();
     }
 
-    /// <summary>读取服务器上的数据库名。当前只用于未指定库的 MySQL 连接。</summary>
+    /// <summary>读取服务器上的数据库名。</summary>
     public async Task<IReadOnlyList<string>> ListDatabasesAsync(CancellationToken cancellationToken)
     {
-        var rows = await QueryAsync(MySqlCatalog.DatabaseListSql, cancellationToken);
-        return rows
-            .Select(row => Convert.ToString(row[0]) ?? string.Empty)
-            .Where(name => name.Length > 0)
-            .ToList();
+        if (Profile.Kind == DatabaseKind.Sqlite)
+        {
+            return [];
+        }
+
+        var table = await _database.useSQL().exeQueryAsync(new SQLCmd(_database.dialect.sentence.GetDataBaseSql));
+        cancellationToken.ThrowIfCancellationRequested();
+        var names = new List<string>();
+        foreach (DataRow row in table.Rows)
+        {
+            var name = Convert.ToString(row[0]) ?? string.Empty;
+            if (name.Length > 0)
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
     }
 
     /// <summary>
@@ -116,39 +146,19 @@ public sealed class UserSession : IDisposable
         var cmd = new SQLCmd(sql) { timeout = timeoutSeconds };
         if (LooksLikeQuery(sql))
         {
+            var table = await _database.useSQL().exeQueryAsync(cmd);
+            _current.Token.ThrowIfCancellationRequested();
+            var columns = table.Columns.Cast<DataColumn>().Select(column => new ResultColumn { Name = column.ColumnName }).ToList();
             var rows = new List<IReadOnlyList<object?>>();
-            var columns = new List<ResultColumn>();
-            var runner = new DBExecutor(_database);
-            try
+            foreach (DataRow row in table.Rows)
             {
-                await runner.ExecuteCmdAsync(cmd, async (executor, context) =>
+                var values = new object?[table.Columns.Count];
+                for (var i = 0; i < values.Length; i++)
                 {
-                    var reader = await executor.ExecuteReaderAsync(context, _current.Token);
-                    try
-                    {
-                        for (var i = 0; i < reader.FieldCount; i++)
-                        {
-                            columns.Add(new ResultColumn { Name = reader.GetName(i) });
-                        }
+                    values[i] = row.IsNull(i) ? null : row[i];
+                }
 
-                        while (await reader.ReadAsync(_current.Token))
-                        {
-                            var row = new object[reader.FieldCount];
-                            reader.GetValues(row);
-                            rows.Add(row);
-                        }
-                    }
-                    finally
-                    {
-                        await reader.DisposeAsync();
-                    }
-
-                    return 0;
-                });
-            }
-            finally
-            {
-                runner.Dispose();
+                rows.Add(values);
             }
 
             watch.Stop();
@@ -162,17 +172,8 @@ public sealed class UserSession : IDisposable
             };
         }
 
-        var affected = 0;
-        var writeRunner = new DBExecutor(_database);
-        try
-        {
-            affected = await writeRunner.ExecuteCmdAsync(cmd, (executor, context) =>
-                executor.ExecuteNonQueryAsync(context, _current.Token));
-        }
-        finally
-        {
-            writeRunner.Dispose();
-        }
+        var affected = await _database.useSQL().exeNonQueryAsync(cmd);
+        _current.Token.ThrowIfCancellationRequested();
         watch.Stop();
         return new ResultTable
         {
@@ -180,38 +181,6 @@ public sealed class UserSession : IDisposable
             Elapsed = watch.Elapsed,
             Rewritten = rewritten
         };
-    }
-
-    private async Task<List<object[]>> QueryAsync(string sql, CancellationToken cancellationToken)
-    {
-        var runner = new DBExecutor(_database);
-        try
-        {
-            return await runner.ExecuteCmdAsync(new SQLCmd(sql), async (executor, context) =>
-            {
-                var reader = await executor.ExecuteReaderAsync(context, cancellationToken);
-                try
-                {
-                    var rows = new List<object[]>();
-                    while (await reader.ReadAsync(cancellationToken))
-                    {
-                        var row = new object[reader.FieldCount];
-                        reader.GetValues(row);
-                        rows.Add(row);
-                    }
-
-                    return rows;
-                }
-                finally
-                {
-                    await reader.DisposeAsync();
-                }
-            });
-        }
-        finally
-        {
-            runner.Dispose();
-        }
     }
 
     private static bool LooksLikeQuery(string sql)
