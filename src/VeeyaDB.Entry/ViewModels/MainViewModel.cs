@@ -420,15 +420,8 @@ public partial class MainViewModel : ObservableObject
         Message = $"已删除连接「{name}」。";
     }
 
-    private static StructureNode? ConnectionNode(StructureNode? node)
-    {
-        if (node?.Profile is not null)
-        {
-            return node;
-        }
-
-        return null;
-    }
+    private static StructureNode? ConnectionNode(StructureNode? node) =>
+        node is { IsConnectionNode: true } ? node : null;
 
     private void CloseSession(string profileId)
     {

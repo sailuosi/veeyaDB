@@ -31,6 +31,10 @@ public sealed class StructureNode
     /// <summary>节点标题。</summary>
     public string Title { get; set; } = string.Empty;
 
+    /// <summary>是否为连接配置根节点（可编辑 / 复制 / 删除连接）。</summary>
+    public bool IsConnectionNode =>
+        Profile is not null && Table is null && !IsPlaceholder;
+
     /// <summary>是否为数据库节点（其下是模式或表）。</summary>
     public bool IsDatabaseNode =>
         Profile is null && Table is null && !IsPlaceholder
@@ -41,7 +45,7 @@ public sealed class StructureNode
         Profile is null && Table is null && !IsPlaceholder
         && SchemaName is not null;
 
-    /// <summary>图标种类。</summary>
+    /// <summary>图标种类。连接节点按数据库类型区分。</summary>
     public string IconKind
     {
         get
@@ -66,14 +70,19 @@ public sealed class StructureNode
                 return "Database";
             }
 
-            return Profile?.Kind switch
+            if (IsConnectionNode)
             {
-                DatabaseKind.SqlServer => "SqlServer",
-                DatabaseKind.MySql => "MySql",
-                DatabaseKind.PostgreSql => "PostgreSql",
-                DatabaseKind.Sqlite => "Sqlite",
-                _ => "Database"
-            };
+                return Profile!.Kind switch
+                {
+                    DatabaseKind.SqlServer => "SqlServer",
+                    DatabaseKind.MySql => "MySql",
+                    DatabaseKind.PostgreSql => "PostgreSql",
+                    DatabaseKind.Sqlite => "Sqlite",
+                    _ => "Database"
+                };
+            }
+
+            return "Database";
         }
     }
 
