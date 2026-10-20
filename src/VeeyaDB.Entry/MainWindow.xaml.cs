@@ -33,6 +33,7 @@ public partial class MainWindow : Window
             }
         };
         LoadEditor(model.SelectedTab);
+        ApplyHighlighting();
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -56,6 +57,14 @@ public partial class MainWindow : Window
     private void OnNodeSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         _model.SelectedNode = e.NewValue as StructureNode;
+        ApplyHighlighting();
+    }
+
+    private void ApplyHighlighting()
+    {
+        var kind = _model.SelectedNode?.Owner?.Kind
+            ?? _model.Nodes.FirstOrDefault()?.Profile?.Kind;
+        Editor.SyntaxHighlighting = SqlHighlighting.For(kind);
     }
 
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)

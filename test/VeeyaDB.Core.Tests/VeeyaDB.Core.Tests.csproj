@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\VeeyaDB.Core\VeeyaDB.Core.csproj" />
+    <ProjectReference Include="..\..\src\VeeyaDB.Entry\VeeyaDB.Entry.csproj" />
   </ItemGroup>
 
 </Project>
