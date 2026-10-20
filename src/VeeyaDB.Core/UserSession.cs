@@ -45,13 +45,7 @@ public sealed class UserSession : IDisposable
     /// <summary>读取指定库的表。schema 为空时使用会话当前库。</summary>
     public async Task<IReadOnlyList<TableNode>> ListTablesAsync(string? schema, CancellationToken cancellationToken)
     {
-        var sql = _database.dialect.sentence.GetTableInfoListSql;
-        if (!string.IsNullOrWhiteSpace(schema))
-        {
-            var literal = "'" + schema.Replace("'", "''", StringComparison.Ordinal) + "'";
-            sql = sql.Replace("(select database())", literal, StringComparison.OrdinalIgnoreCase);
-        }
-
+        var sql = ApplySchema(_database.dialect.sentence.GetTableInfoListSql, schema);
         var tables = await _database.useSQL().exeQueryAsync<DbTableInfo>(new SQLCmd(sql));
         cancellationToken.ThrowIfCancellationRequested();
         return tables
@@ -63,6 +57,83 @@ public sealed class UserSession : IDisposable
                 Comment = table.Comment ?? string.Empty
             })
             .ToList();
+    }
+
+    /// <summary>读取指定库的视图。schema 为空时使用会话当前库。</summary>
+    public async Task<IReadOnlyList<CatalogObject>> ListViewsAsync(string? schema, CancellationToken cancellationToken)
+    {
+        var sql = _database.dialect.sentence.GetViewInfoListSql;
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            return [];
+        }
+
+        sql = ApplySchema(sql, schema);
+        var table = await _database.useSQL().exeQueryAsync(new SQLCmd(sql));
+        cancellationToken.ThrowIfCancellationRequested();
+        var views = new List<CatalogObject>();
+        foreach (DataRow row in table.Rows)
+        {
+            var name = ReadCell(row, "Name", "name", "TABLE_NAME", "view_name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            views.Add(new CatalogObject
+            {
+                Name = name,
+                Schema = ReadCell(row, "Schema", "schema") ?? string.Empty,
+                Comment = ReadCell(row, "Comment", "Description", "description") ?? string.Empty,
+                Kind = CatalogObjectKind.View
+            });
+        }
+
+        return views;
+    }
+
+    /// <summary>读取指定表或视图的列。</summary>
+    public async Task<IReadOnlyList<ColumnNode>> ListColumnsAsync(string? schema, string tableName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(tableName))
+        {
+            return [];
+        }
+
+        if (Profile.Kind == DatabaseKind.Sqlite)
+        {
+            return await ListSqliteColumnsAsync(tableName, cancellationToken);
+        }
+
+        if (Profile.Kind == DatabaseKind.SqlServer)
+        {
+            return await Task.Run(() =>
+            {
+                var columns = _database.dialect.sentence.GetDbColumnsByTableName(tableName);
+                cancellationToken.ThrowIfCancellationRequested();
+                return columns
+                    .Where(column => !string.IsNullOrWhiteSpace(column.Name))
+                    .Select(column => new ColumnNode
+                    {
+                        Name = column.Name,
+                        Comment = column.Comment ?? string.Empty,
+                        DataType = column.DbTypeText ?? string.Empty
+                    })
+                    .ToList();
+            }, cancellationToken);
+        }
+
+        var template = _database.dialect.sentence.GetColumnInfosByTableNameSql;
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            return [];
+        }
+
+        var escaped = tableName.Replace("'", "''", StringComparison.Ordinal);
+        var sql = ApplySchema(string.Format(System.Globalization.CultureInfo.InvariantCulture, template, escaped), schema);
+        var table = await _database.useSQL().exeQueryAsync(new SQLCmd(sql));
+        cancellationToken.ThrowIfCancellationRequested();
+        return MapColumns(table);
     }
 
     /// <summary>读取服务器上的数据库名。</summary>
@@ -190,6 +261,96 @@ public sealed class UserSession : IDisposable
             || trimmed.StartsWith("WITH", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("EXPLAIN", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("SHOW", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<IReadOnlyList<ColumnNode>> ListSqliteColumnsAsync(string tableName, CancellationToken cancellationToken)
+    {
+        var escaped = tableName.Replace("'", "''", StringComparison.Ordinal);
+        var table = await _database.useSQL().exeQueryAsync(new SQLCmd($"PRAGMA table_info('{escaped}')"));
+        cancellationToken.ThrowIfCancellationRequested();
+        var columns = new List<ColumnNode>();
+        foreach (DataRow row in table.Rows)
+        {
+            var name = ReadCell(row, "name", "Name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            columns.Add(new ColumnNode
+            {
+                Name = name,
+                DataType = ReadCell(row, "type", "Type") ?? string.Empty
+            });
+        }
+
+        return columns;
+    }
+
+    private static IReadOnlyList<ColumnNode> MapColumns(DataTable table)
+    {
+        var columns = new List<ColumnNode>();
+        foreach (DataRow row in table.Rows)
+        {
+            var name = ReadCell(row, "Name", "ColumnName", "name", "column_name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            columns.Add(new ColumnNode
+            {
+                Name = name,
+                Comment = ReadCell(row, "Comment", "ColumnDescription", "Caption") ?? string.Empty,
+                DataType = ReadCell(row, "DbTypeText", "DataType", "type") ?? string.Empty
+            });
+        }
+
+        return columns;
+    }
+
+    private static string ApplySchema(string sql, string? schema)
+    {
+        if (string.IsNullOrWhiteSpace(schema) || string.IsNullOrWhiteSpace(sql))
+        {
+            return sql;
+        }
+
+        var literal = "'" + schema.Replace("'", "''", StringComparison.Ordinal) + "'";
+        return sql.Replace("(select database())", literal, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ReadCell(DataRow row, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!row.Table.Columns.Contains(name))
+            {
+                continue;
+            }
+
+            if (row.IsNull(name))
+            {
+                return string.Empty;
+            }
+
+            var text = Convert.ToString(row[name]);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                return text;
+            }
+        }
+
+        if (names.Length > 0 && row.Table.Columns.Count > 0)
+        {
+            // 部分视图 SQL 只按位置返回名称。
+            if (names[0].Equals("Name", StringComparison.OrdinalIgnoreCase) || names[0].Equals("name", StringComparison.OrdinalIgnoreCase))
+            {
+                return Convert.ToString(row[0]);
+            }
+        }
+
+        return null;
     }
 
     private static DataBaseType ToMooType(DatabaseKind kind) => kind switch

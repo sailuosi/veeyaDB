@@ -2,6 +2,7 @@
 using System.Text;
 using System.Windows.Controls;
 using VeeyaDB.Basis;
+using VeeyaDB.Entry.Editor;
 using VeeyaDB.Entry.ViewModels;
 
 namespace VeeyaDB.Entry;
@@ -12,6 +13,7 @@ namespace VeeyaDB.Entry;
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _model;
+    private readonly SqlCompletionHost _completion;
     private QueryTabViewModel? _editing;
 
     /// <summary>
@@ -22,6 +24,7 @@ public partial class MainWindow : Window
         _model = model;
         InitializeComponent();
         DataContext = model;
+        _completion = new SqlCompletionHost(Editor, model);
         Editor.TextChanged += (_, _) =>
         {
             if (_editing is not null)

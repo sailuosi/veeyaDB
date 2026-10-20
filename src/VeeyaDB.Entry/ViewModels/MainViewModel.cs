@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using VeeyaDB.Basis;
 using VeeyaDB.Core;
+using VeeyaDB.Entry.Editor;
 
 namespace VeeyaDB.Entry.ViewModels;
 
@@ -14,6 +15,7 @@ public partial class MainViewModel : ObservableObject
 {
     private readonly AppStore _store;
     private readonly Dictionary<string, UserSession> _sessions = [];
+    private readonly SessionCatalogCache _catalog = new();
 
     /// <summary>
     /// 创建主窗口视图模型并恢复上次打开的查询。
@@ -38,6 +40,9 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>当前设置。</summary>
     public AppSettings Settings { get; }
+
+    /// <summary>会话级目录缓存，供 SQL 补全使用。</summary>
+    public SessionCatalogCache Catalog => _catalog;
 
     /// <summary>结构树。</summary>
     public ObservableCollection<StructureNode> Nodes { get; } = [];
@@ -130,6 +135,16 @@ public partial class MainViewModel : ObservableObject
             {
                 var schema = node.SchemaName ?? CurrentDatabase(profile);
                 var tables = await session.ListTablesAsync(schema, CancellationToken.None);
+                IReadOnlyList<CatalogObject> views = [];
+                try
+                {
+                    views = await session.ListViewsAsync(schema, CancellationToken.None);
+                }
+                catch
+                {
+                    // 视图清单失败不挡住表树。
+                }
+
                 foreach (var table in tables)
                 {
                     if (!Matches(table))
@@ -146,6 +161,21 @@ public partial class MainViewModel : ObservableObject
                     });
                 }
 
+                var database = schema ?? string.Empty;
+                var catalogSchema = string.Empty;
+                var objects = tables
+                    .Select(table => new CatalogObject
+                    {
+                        Name = table.Name,
+                        Schema = table.Schema,
+                        Comment = table.Comment,
+                        Kind = CatalogObjectKind.Table
+                    })
+                    .Concat(views)
+                    .ToList();
+                _catalog.Invalidate(profile.Slot, database);
+                _catalog.PutObjects(profile.Slot, database, catalogSchema, objects);
+
                 Message = node.Children.Count == 0 ? "这个库里没有表。" : string.Empty;
             }
 
@@ -160,6 +190,34 @@ public partial class MainViewModel : ObservableObject
 
             Message = ex.Message;
         }
+    }
+
+    /// <summary>构造当前选中连接的补全上下文；没有连接时返回空。</summary>
+    public CompletionScope? GetCompletionScope()
+    {
+        var profile = SelectedNode?.Owner ?? Nodes.FirstOrDefault()?.Profile;
+        if (profile is null)
+        {
+            return null;
+        }
+
+        var database = SelectedNode?.SchemaName
+            ?? (SelectedNode?.Table is not null ? SelectedNode.Parent?.SchemaName : null)
+            ?? CurrentDatabase(profile);
+        database ??= string.Empty;
+        var schema = string.Empty;
+        var objects = _catalog.GetObjects(profile.Slot, database, schema);
+        var session = OpenSession(profile);
+        return new CompletionScope
+        {
+            Slot = profile.Slot,
+            Kind = profile.Kind,
+            Database = database,
+            Schema = schema,
+            Objects = objects,
+            Cache = _catalog,
+            LoadColumnsAsync = (tableName, ct) => session.ListColumnsAsync(database, tableName, ct)
+        };
     }
 
     /// <summary>按当前设置刷新已加载表节点的标题。</summary>
