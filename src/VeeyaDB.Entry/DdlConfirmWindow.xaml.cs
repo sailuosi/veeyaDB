@@ -3,7 +3,7 @@ namespace VeeyaDB.Entry;
 /// <summary>
 /// 表设计保存前展示将执行的 DDL。
 /// </summary>
-public partial class DdlConfirmWindow : Window
+public partial class DdlConfirmWindow : HandyControl.Controls.Window
 {
     public DdlConfirmWindow(string script)
     {

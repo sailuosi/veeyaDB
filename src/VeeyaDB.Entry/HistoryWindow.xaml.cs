@@ -5,7 +5,7 @@ namespace VeeyaDB.Entry;
 /// <summary>
 /// 已保存 SQL 脚本的列表。
 /// </summary>
-public partial class HistoryWindow : Window
+public partial class HistoryWindow : HandyControl.Controls.Window
 {
     /// <summary>要加载的脚本。</summary>
     public QueryDocument? ScriptToOpen { get; private set; }

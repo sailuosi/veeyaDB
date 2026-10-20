@@ -1,42 +1,59 @@
-﻿<Window x:Class="VeeyaDB.Entry.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:avalon="http://icsharpcode.net/sharpdevelop/avalonedit"
-        xmlns:basis="clr-namespace:VeeyaDB.Basis;assembly=VeeyaDB.Basis"
-        xmlns:views="clr-namespace:VeeyaDB.Entry.Views"
-        Title="veeyaDB" Height="760" Width="1200"
-        Closing="OnClosing">
-    <Window.Resources>
+﻿<hc:Window x:Class="VeeyaDB.Entry.MainWindow"
+           xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:avalon="http://icsharpcode.net/sharpdevelop/avalonedit"
+           xmlns:basis="clr-namespace:VeeyaDB.Basis;assembly=VeeyaDB.Basis"
+           xmlns:views="clr-namespace:VeeyaDB.Entry.Views"
+           xmlns:hc="https://handyorg.github.io/handycontrol"
+           Title="veeyaDB" Height="760" Width="1200"
+           WindowStartupLocation="CenterScreen"
+           Background="{DynamicResource SecondaryRegionBrush}"
+           Closing="OnClosing">
+    <hc:Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Themes/Tree.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
-    </Window.Resources>
+    </hc:Window.Resources>
     <DockPanel>
         <basis:AppToolBar DockPanel.Dock="Top" />
-        <StatusBar DockPanel.Dock="Bottom">
-            <TextBlock Text="{Binding ElapsedText}" Margin="8,0" />
-            <TextBlock Text="{Binding AffectedText}" Margin="8,0" />
-            <TextBlock Text="{Binding Message}" Margin="8,0" />
-        </StatusBar>
+        <Border DockPanel.Dock="Bottom"
+                Background="{DynamicResource RegionBrush}"
+                BorderBrush="{DynamicResource BorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,6">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding ElapsedText}" Margin="0,0,16,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <TextBlock Text="{Binding AffectedText}" Margin="0,0,16,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource PrimaryTextBrush}" />
+                <TextBlock Text="{Binding Message}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Border>
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="280" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="300" MinWidth="220" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="*" MinWidth="400" />
             </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="#F6F7F9" BorderBrush="#E4E8EC" BorderThickness="0,0,1,0">
-                <DockPanel Margin="10,10,6,8">
-                    <TextBox DockPanel.Dock="Top" Margin="0,0,4,8"
-                             Style="{StaticResource TreeSearchBox}"
-                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             ToolTip="按英文名或中文名搜索" />
+
+            <Border Grid.Column="0"
+                    Background="{DynamicResource RegionBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="0,0,1,0">
+                <DockPanel Margin="10,10,8,8">
+                    <hc:SearchBar DockPanel.Dock="Top" Margin="0,0,0,10"
+                                  Style="{StaticResource SearchBarPlus}"
+                                  Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                  hc:InfoElement.Placeholder="按英文名或中文名搜索"
+                                  IsRealTime="True" />
                     <TreeView ItemsSource="{Binding Nodes}" SelectedItemChanged="OnNodeSelected"
                               Background="Transparent" BorderThickness="0" Padding="0">
                         <TreeView.ItemTemplate>
                             <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                                 <StackPanel Orientation="Horizontal">
-                                    <!-- ContentTemplate 只能走 Style，本地属性优先级高于 Trigger，会挡住类型图标 -->
                                     <ContentControl Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
                                         <ContentControl.Style>
                                             <Style TargetType="ContentControl">
@@ -67,10 +84,10 @@
                                     <TextBlock Text="{Binding Title}" VerticalAlignment="Center">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#1F2933" />
+                                                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsPlaceholder}" Value="True">
-                                                        <Setter Property="Foreground" Value="#8B97A3" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource ThirdlyTextBrush}" />
                                                         <Setter Property="FontStyle" Value="Italic" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -81,7 +98,6 @@
                             </HierarchicalDataTemplate>
                         </TreeView.ItemTemplate>
                         <TreeView.Resources>
-                            <!-- x:Shared=False：每个连接节点各自一份菜单，避免共享实例串项 -->
                             <ContextMenu x:Key="ConnectionContextMenu" x:Shared="False">
                                 <MenuItem Header="编辑连接" Click="EditConnection" />
                                 <MenuItem Header="复制连接" Click="CopyConnection" />
@@ -112,20 +128,26 @@
                     </TreeView>
                 </DockPanel>
             </Border>
-            <Grid Grid.Column="1" Margin="0,8,8,8">
+
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
+                          Background="Transparent" />
+
+            <Border Grid.Column="2" Margin="0,8,8,8"
+                    Background="{DynamicResource RegionBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="4">
                 <DockPanel>
-                    <TabControl DockPanel.Dock="Top" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" SelectionChanged="OnTabChanged">
-                        <TabControl.Template>
-                            <ControlTemplate TargetType="TabControl">
-                                <TabPanel IsItemsHost="True" />
-                            </ControlTemplate>
-                        </TabControl.Template>
+                    <TabControl DockPanel.Dock="Top" Margin="8,8,8,0"
+                                ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}"
+                                SelectionChanged="OnTabChanged"
+                                Style="{StaticResource TabControlInLine}">
                         <TabControl.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
                                     <Button Content="×" Margin="8,0,0,0" Padding="4,0" FontSize="12"
-                                            Background="Transparent" BorderThickness="0"
+                                            Style="{StaticResource ButtonIcon}"
                                             Click="CloseTab" Tag="{Binding}" ToolTip="关闭" />
                                 </StackPanel>
                             </DataTemplate>
@@ -134,18 +156,22 @@
                             <DataTemplate />
                         </TabControl.ContentTemplate>
                     </TabControl>
-                    <Grid>
+                    <Grid Margin="8">
                         <Grid x:Name="QueryWorkspace">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
-                                <RowDefinition Height="5" />
+                                <RowDefinition Height="6" />
                                 <RowDefinition Height="260" />
                             </Grid.RowDefinitions>
-                            <avalon:TextEditor Grid.Row="0" x:Name="Editor" FontFamily="Consolas" FontSize="14" ShowLineNumbers="True" />
-                            <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" />
+                            <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrush}"
+                                    BorderThickness="1" CornerRadius="2" ClipToBounds="True">
+                                <avalon:TextEditor x:Name="Editor" FontFamily="Consolas" FontSize="14" ShowLineNumbers="True" />
+                            </Border>
+                            <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
                             <DockPanel Grid.Row="2">
-                                <ToolBar DockPanel.Dock="Top">
-                                    <Button Content="⚙" ToolTip="取数方式与列名" Click="OpenGear">
+                                <ToolBar DockPanel.Dock="Top" ToolBarTray.IsLocked="True" Margin="0,0,0,4">
+                                    <Button Content="⚙" ToolTip="取数方式与列名" Click="OpenGear"
+                                            Style="{StaticResource ButtonIcon}" Padding="8,4">
                                         <Button.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="翻页" Click="UsePage" />
@@ -159,9 +185,10 @@
                                         </Button.ContextMenu>
                                     </Button>
                                 </ToolBar>
-                                <DataGrid x:Name="ResultGrid" ItemsSource="{Binding ResultView}" AutoGenerateColumns="True"
-                                          IsReadOnly="True" CanUserAddRows="False"
-                                          AutoGeneratingColumn="OnGeneratingColumn">
+                                <DataGrid x:Name="ResultGrid" ItemsSource="{Binding ResultView}"
+                                          AutoGenerateColumns="True" IsReadOnly="True" CanUserAddRows="False"
+                                          AutoGeneratingColumn="OnGeneratingColumn"
+                                          Style="{StaticResource DataGrid.Small}">
                                     <DataGrid.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="复制列名" Click="CopyColumnName" />
@@ -176,7 +203,7 @@
                         <views:TableDesignView x:Name="DesignHost" Visibility="Collapsed" SaveRequested="OnDesignSave" />
                     </Grid>
                 </DockPanel>
-            </Grid>
+            </Border>
         </Grid>
     </DockPanel>
-</Window>
+</hc:Window>

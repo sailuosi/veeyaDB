@@ -8,7 +8,7 @@ namespace VeeyaDB.Entry;
 /// <summary>
 /// 新建或编辑连接：先选类型，再填该类型的配置表单。
 /// </summary>
-public partial class ConnectionWindow : Window
+public partial class ConnectionWindow : HandyControl.Controls.Window
 {
     private DatabaseKind _kind;
     private readonly ConnectionProfile? _existing;

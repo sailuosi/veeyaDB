@@ -10,7 +10,7 @@ namespace VeeyaDB.Entry;
 /// <summary>
 /// 主窗口。代码隐藏只转发编辑器和网格做不到的事件。
 /// </summary>
-public partial class MainWindow : Window
+public partial class MainWindow : HandyControl.Controls.Window
 {
     private readonly MainViewModel _model;
     private readonly SqlCompletionHost _completion;
