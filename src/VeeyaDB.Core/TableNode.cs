@@ -6,13 +6,13 @@ namespace VeeyaDB.Core;
 public sealed class TableNode
 {
     /// <summary>英文名。</summary>
-    public required string Name { get; init; }
+    public required string Name { get; set; }
 
     /// <summary>模式。没有模式的库为空。</summary>
-    public string Schema { get; init; } = string.Empty;
+    public string Schema { get; set; } = string.Empty;
 
     /// <summary>中文名。</summary>
-    public string Comment { get; init; } = string.Empty;
+    public string Comment { get; set; } = string.Empty;
 
     /// <summary>数据量。未知时为空。</summary>
     public long? RowCount { get; init; }

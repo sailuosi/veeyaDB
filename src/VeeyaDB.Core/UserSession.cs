@@ -250,6 +250,111 @@ public sealed class UserSession : IDisposable
     }
 
     /// <summary>
+    /// 加载表设计快照（列结构、表注释）。用于设计页草稿。
+    /// </summary>
+    public Task<TableDesignModel> LoadTableDesignAsync(
+        string? catalog,
+        string? schema,
+        string tableName,
+        string? tableComment,
+        CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            if (string.IsNullOrWhiteSpace(tableName))
+            {
+                throw new VeeyaException("DDL", "表名不能为空。");
+            }
+
+            if (!string.IsNullOrWhiteSpace(catalog)
+                && Profile.Kind is DatabaseKind.PostgreSql or DatabaseKind.SqlServer)
+            {
+                UseDatabase(catalog);
+            }
+
+            var comment = tableComment;
+            if (string.IsNullOrWhiteSpace(comment))
+            {
+                try
+                {
+                    comment = _database.dialect.sentence.GetDbTableCaptionByName(tableName) ?? string.Empty;
+                }
+                catch
+                {
+                    comment = string.Empty;
+                }
+            }
+
+            var columns = LoadDesignColumns(catalog, schema, tableName);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var model = new TableDesignModel
+            {
+                OriginalName = tableName,
+                Name = tableName,
+                Schema = schema ?? string.Empty,
+                Catalog = catalog ?? string.Empty,
+                Comment = comment ?? string.Empty,
+                OriginalComment = comment ?? string.Empty,
+                Kind = Profile.Kind,
+                IsReadOnly = Profile.IsReadOnly
+            };
+            foreach (var column in columns)
+            {
+                model.Columns.Add(column);
+            }
+
+            return model;
+        }, cancellationToken);
+
+    /// <summary>比较草稿与快照，生成 DDL 批次。</summary>
+    public ScriptBatch DiffTableDesign(TableDesignModel baseline, TableDesignModel draft) =>
+        TableDesignDiffer.Diff(baseline, draft, _database);
+
+    /// <summary>
+    /// 执行 DDL 批次。只读连接直接拒绝。任一条失败则停止，不回滚已执行语句。
+    /// </summary>
+    public async Task<DdlBatchResult> ExecuteDdlBatchAsync(ScriptBatch batch, CancellationToken cancellationToken)
+    {
+        if (Profile.IsReadOnly)
+        {
+            return new DdlBatchResult
+            {
+                ErrorMessage = "只读连接不能执行表结构变更。"
+            };
+        }
+
+        if (batch.IsEmpty)
+        {
+            return new DdlBatchResult();
+        }
+
+        var executed = 0;
+        foreach (var statement in batch.Statements)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                _current?.Dispose();
+                _current = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                await _database.useSQL().exeNonQueryAsync(new SQLCmd(statement.Sql));
+                _current.Token.ThrowIfCancellationRequested();
+                executed++;
+            }
+            catch (Exception ex)
+            {
+                return new DdlBatchResult
+                {
+                    ExecutedCount = executed,
+                    FailedSql = statement.Sql,
+                    ErrorMessage = ex.GetBaseException().Message
+                };
+            }
+        }
+
+        return new DdlBatchResult { ExecutedCount = executed };
+    }
+
+    /// <summary>
     /// 执行一条脚本。语句先切分，再经过只读和无条件写入闸门。
     /// </summary>
     public async Task<IReadOnlyList<ResultTable>> ExecuteAsync(
@@ -351,6 +456,161 @@ public sealed class UserSession : IDisposable
             || trimmed.StartsWith("WITH", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("EXPLAIN", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("SHOW", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private List<ColumnDesignModel> LoadDesignColumns(string? catalog, string? schema, string tableName)
+    {
+        if (Profile.Kind == DatabaseKind.Sqlite)
+        {
+            return LoadSqliteDesignColumns(tableName);
+        }
+
+        try
+        {
+            var dbColumns = _database.dialect.sentence.GetDbColumnsByTableName(tableName);
+            if (dbColumns.Count > 0)
+            {
+                return dbColumns
+                    .Where(c => !string.IsNullOrWhiteSpace(c.Name))
+                    .Select(MapDesignColumn)
+                    .ToList();
+            }
+        }
+        catch
+        {
+            // 回退到目录 SQL。
+        }
+
+        var template = _database.dialect.sentence.GetColumnInfosByTableNameSql;
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            return [];
+        }
+
+        var escaped = tableName.Replace("'", "''", StringComparison.Ordinal);
+        var sql = ApplyCatalogAndSchema(
+            string.Format(System.Globalization.CultureInfo.InvariantCulture, template, escaped),
+            catalog,
+            schema);
+        var table = _database.useSQL().exeQuery(new SQLCmd(sql));
+        return MapDesignColumnsFromTable(table);
+    }
+
+    private List<ColumnDesignModel> LoadSqliteDesignColumns(string tableName)
+    {
+        var escaped = tableName.Replace("'", "''", StringComparison.Ordinal);
+        var table = _database.useSQL().exeQuery(new SQLCmd($"PRAGMA table_info('{escaped}')"));
+        var columns = new List<ColumnDesignModel>();
+        var position = 0;
+        foreach (DataRow row in table.Rows)
+        {
+            var name = ReadCell(row, "name", "Name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var type = ReadCell(row, "type", "Type") ?? "TEXT";
+            var notNull = Convert.ToInt32(row.Table.Columns.Contains("notnull") ? row["notnull"] : 0) != 0;
+            var pk = Convert.ToInt32(row.Table.Columns.Contains("pk") ? row["pk"] : 0) != 0;
+            var defaultValue = ReadCell(row, "dflt_value") ?? string.Empty;
+            columns.Add(new ColumnDesignModel
+            {
+                OriginalName = name,
+                Name = name,
+                DataType = type,
+                DataTypeFull = type,
+                IsNullable = !notNull,
+                IsPrimary = pk,
+                DefaultValue = defaultValue,
+                Position = position++
+            });
+        }
+
+        return columns;
+    }
+
+    private static ColumnDesignModel MapDesignColumn(DbColumnInfo column) => new()
+    {
+        OriginalName = column.Name,
+        Name = column.Name,
+        DataType = column.DbTypeText ?? string.Empty,
+        DataTypeFull = string.IsNullOrWhiteSpace(column.DbTypeTextFull) ? column.DbTypeText ?? string.Empty : column.DbTypeTextFull,
+        MaxLength = column.MaxLength,
+        Precision = column.Precision,
+        Scale = column.Scale,
+        IsNullable = column.IsNullable,
+        IsPrimary = column.IsPrimary,
+        IsIdentity = column.IsIdentity,
+        DefaultValue = column.DefaultValue ?? string.Empty,
+        Comment = column.Comment ?? string.Empty,
+        Position = column.Position
+    };
+
+    private static List<ColumnDesignModel> MapDesignColumnsFromTable(DataTable table)
+    {
+        var columns = new List<ColumnDesignModel>();
+        var position = 0;
+        foreach (DataRow row in table.Rows)
+        {
+            var name = ReadCell(row, "Name", "ColumnName", "name", "column_name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var type = ReadCell(row, "DbTypeText", "DataType", "type") ?? string.Empty;
+            var full = ReadCell(row, "DbTypeTextFull", "FullType") ?? type;
+            columns.Add(new ColumnDesignModel
+            {
+                OriginalName = name,
+                Name = name,
+                DataType = type,
+                DataTypeFull = full,
+                IsNullable = ReadBool(row, true, "IsNullable", "is_nullable", "Nullable"),
+                IsPrimary = ReadBool(row, false, "IsPrimary", "is_primary", "PrimaryKey"),
+                IsIdentity = ReadBool(row, false, "IsIdentity", "is_identity"),
+                DefaultValue = ReadCell(row, "DefaultValue", "column_default", "Default") ?? string.Empty,
+                Comment = ReadCell(row, "Comment", "ColumnDescription", "Caption") ?? string.Empty,
+                Position = position++
+            });
+        }
+
+        return columns;
+    }
+
+    private static bool ReadBool(DataRow row, bool defaultValue, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!row.Table.Columns.Contains(name) || row.IsNull(name))
+            {
+                continue;
+            }
+
+            var value = row[name];
+            if (value is bool b)
+            {
+                return b;
+            }
+
+            var text = Convert.ToString(value);
+            if (string.Equals(text, "YES", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)
+                || text == "1")
+            {
+                return true;
+            }
+
+            if (string.Equals(text, "NO", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(text, "false", StringComparison.OrdinalIgnoreCase)
+                || text == "0")
+            {
+                return false;
+            }
+        }
+
+        return defaultValue;
     }
 
     private async Task<IReadOnlyList<ColumnNode>> ListSqliteColumnsAsync(string tableName, CancellationToken cancellationToken)

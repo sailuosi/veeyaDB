@@ -6,7 +6,7 @@ namespace VeeyaDB.Entry.ViewModels;
 /// <summary>
 /// 一个查询标签。
 /// </summary>
-public partial class QueryTabViewModel : ObservableObject
+public partial class QueryTabViewModel : WorkspaceTabViewModel
 {
     /// <summary>
     /// 从已保存的脚本创建标签。
@@ -23,8 +23,8 @@ public partial class QueryTabViewModel : ObservableObject
     [ObservableProperty]
     private string sqlText;
 
-    /// <summary>标签标题。</summary>
-    public string Title =>
+    /// <inheritdoc />
+    public override string Title =>
         string.IsNullOrWhiteSpace(SqlText)
             ? "查询"
             : SqlText.Trim().Split('\n', '\r')[0][..Math.Min(24, SqlText.Trim().Split('\n', '\r')[0].Length)];

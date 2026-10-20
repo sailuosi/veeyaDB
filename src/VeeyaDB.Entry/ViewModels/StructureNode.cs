@@ -35,6 +35,9 @@ public sealed class StructureNode
     public bool IsConnectionNode =>
         Profile is not null && Table is null && !IsPlaceholder;
 
+    /// <summary>是否为表节点（可打开表设计）。</summary>
+    public bool IsTableNode => Table is not null && !IsPlaceholder;
+
     /// <summary>是否为数据库节点（其下是模式或表）。</summary>
     public bool IsDatabaseNode =>
         Profile is null && Table is null && !IsPlaceholder

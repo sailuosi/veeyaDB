@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:avalon="http://icsharpcode.net/sharpdevelop/avalonedit"
         xmlns:basis="clr-namespace:VeeyaDB.Basis;assembly=VeeyaDB.Basis"
+        xmlns:views="clr-namespace:VeeyaDB.Entry.Views"
         Title="veeyaDB" Height="760" Width="1200"
         Closing="OnClosing">
     <Window.Resources>
@@ -87,15 +88,20 @@
                                 <Separator />
                                 <MenuItem Header="删除连接" Click="DeleteConnection" />
                             </ContextMenu>
+                            <ContextMenu x:Key="TableContextMenu" x:Shared="False">
+                                <MenuItem Header="设计表" Click="DesignTable" />
+                            </ContextMenu>
                             <Style x:Key="VeeyaTreeItem" TargetType="TreeViewItem" BasedOn="{StaticResource StructureTreeItem}">
                                 <Setter Property="ItemContainerStyle" Value="{DynamicResource VeeyaTreeItem}" />
                                 <EventSetter Event="Expanded" Handler="OnNodeExpanded" />
                                 <EventSetter Event="Collapsed" Handler="OnNodeCollapsed" />
                                 <EventSetter Event="PreviewMouseRightButtonDown" Handler="OnTreeRightButtonDown" />
                                 <Style.Triggers>
-                                    <!-- 仅连接配置根节点显示编辑 / 复制 / 删除 -->
                                     <DataTrigger Binding="{Binding IsConnectionNode}" Value="True">
                                         <Setter Property="ContextMenu" Value="{StaticResource ConnectionContextMenu}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsTableNode}" Value="True">
+                                        <Setter Property="ContextMenu" Value="{StaticResource TableContextMenu}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -107,12 +113,7 @@
                 </DockPanel>
             </Border>
             <Grid Grid.Column="1" Margin="0,8,8,8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="5" />
-                    <RowDefinition Height="260" />
-                </Grid.RowDefinitions>
-                <DockPanel Grid.Row="0">
+                <DockPanel>
                     <TabControl DockPanel.Dock="Top" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" SelectionChanged="OnTabChanged">
                         <TabControl.Template>
                             <ControlTemplate TargetType="TabControl">
@@ -121,44 +122,59 @@
                         </TabControl.Template>
                         <TabControl.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Title}" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                                    <Button Content="×" Margin="8,0,0,0" Padding="4,0" FontSize="12"
+                                            Background="Transparent" BorderThickness="0"
+                                            Click="CloseTab" Tag="{Binding}" ToolTip="关闭" />
+                                </StackPanel>
                             </DataTemplate>
                         </TabControl.ItemTemplate>
                         <TabControl.ContentTemplate>
                             <DataTemplate />
                         </TabControl.ContentTemplate>
                     </TabControl>
-                    <avalon:TextEditor x:Name="Editor" FontFamily="Consolas" FontSize="14" ShowLineNumbers="True" />
-                </DockPanel>
-                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" />
-                <DockPanel Grid.Row="2">
-                    <ToolBar DockPanel.Dock="Top">
-                        <Button Content="⚙" ToolTip="取数方式与列名" Click="OpenGear">
-                            <Button.ContextMenu>
-                                <ContextMenu>
-                                    <MenuItem Header="翻页" Click="UsePage" />
-                                    <MenuItem Header="前 n 条" Click="UseTop" />
-                                    <MenuItem Header="全部" Click="UseAll" />
-                                    <Separator />
-                                    <MenuItem Header="列名：英文" Click="UseEnglish" />
-                                    <MenuItem Header="列名：英文 + 中文" Click="UseBoth" />
-                                    <MenuItem Header="列名：中文" Click="UseChinese" />
-                                </ContextMenu>
-                            </Button.ContextMenu>
-                        </Button>
-                    </ToolBar>
-                    <DataGrid x:Name="ResultGrid" ItemsSource="{Binding ResultView}" AutoGenerateColumns="True"
-                              IsReadOnly="True" CanUserAddRows="False"
-                              AutoGeneratingColumn="OnGeneratingColumn">
-                        <DataGrid.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="复制列名" Click="CopyColumnName" />
-                                <MenuItem Header="复制单元格值" Click="CopyCell" />
-                                <MenuItem Header="复制行数据" Click="CopyRow" />
-                                <MenuItem Header="复制行数据和表头" Click="CopyRowWithHeader" />
-                            </ContextMenu>
-                        </DataGrid.ContextMenu>
-                    </DataGrid>
+                    <Grid>
+                        <Grid x:Name="QueryWorkspace">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="5" />
+                                <RowDefinition Height="260" />
+                            </Grid.RowDefinitions>
+                            <avalon:TextEditor Grid.Row="0" x:Name="Editor" FontFamily="Consolas" FontSize="14" ShowLineNumbers="True" />
+                            <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" />
+                            <DockPanel Grid.Row="2">
+                                <ToolBar DockPanel.Dock="Top">
+                                    <Button Content="⚙" ToolTip="取数方式与列名" Click="OpenGear">
+                                        <Button.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="翻页" Click="UsePage" />
+                                                <MenuItem Header="前 n 条" Click="UseTop" />
+                                                <MenuItem Header="全部" Click="UseAll" />
+                                                <Separator />
+                                                <MenuItem Header="列名：英文" Click="UseEnglish" />
+                                                <MenuItem Header="列名：英文 + 中文" Click="UseBoth" />
+                                                <MenuItem Header="列名：中文" Click="UseChinese" />
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                    </Button>
+                                </ToolBar>
+                                <DataGrid x:Name="ResultGrid" ItemsSource="{Binding ResultView}" AutoGenerateColumns="True"
+                                          IsReadOnly="True" CanUserAddRows="False"
+                                          AutoGeneratingColumn="OnGeneratingColumn">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="复制列名" Click="CopyColumnName" />
+                                            <MenuItem Header="复制单元格值" Click="CopyCell" />
+                                            <MenuItem Header="复制行数据" Click="CopyRow" />
+                                            <MenuItem Header="复制行数据和表头" Click="CopyRowWithHeader" />
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                </DataGrid>
+                            </DockPanel>
+                        </Grid>
+                        <views:TableDesignView x:Name="DesignHost" Visibility="Collapsed" SaveRequested="OnDesignSave" />
+                    </Grid>
                 </DockPanel>
             </Grid>
         </Grid>

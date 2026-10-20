@@ -35,7 +35,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         var activeId = store.LoadActiveDocumentId();
-        SelectedTab = Tabs.FirstOrDefault(tab => tab.Document.Id == activeId) ?? Tabs.FirstOrDefault();
+        SelectedTab = Tabs.OfType<QueryTabViewModel>().FirstOrDefault(tab => tab.Document.Id == activeId)
+            ?? Tabs.FirstOrDefault();
     }
 
     /// <summary>当前设置。</summary>
@@ -47,16 +48,16 @@ public partial class MainViewModel : ObservableObject
     /// <summary>结构树。</summary>
     public ObservableCollection<StructureNode> Nodes { get; } = [];
 
-    /// <summary>查询标签。</summary>
-    public ObservableCollection<QueryTabViewModel> Tabs { get; } = [];
+    /// <summary>工作区标签（查询或表设计）。</summary>
+    public ObservableCollection<WorkspaceTabViewModel> Tabs { get; } = [];
 
     /// <summary>选中的树节点。</summary>
     [ObservableProperty]
     private StructureNode? selectedNode;
 
-    /// <summary>选中的查询标签。</summary>
+    /// <summary>选中的工作区标签。</summary>
     [ObservableProperty]
-    private QueryTabViewModel? selectedTab;
+    private WorkspaceTabViewModel? selectedTab;
 
     /// <summary>结构树搜索关键字。</summary>
     [ObservableProperty]
@@ -84,7 +85,7 @@ public partial class MainViewModel : ObservableObject
     /// <summary>保存全部打开的脚本和活动标签。</summary>
     public void Flush()
     {
-        foreach (var tab in Tabs)
+        foreach (var tab in Tabs.OfType<QueryTabViewModel>())
         {
             tab.Document.SqlText = tab.SqlText;
             tab.Document.IsOpen = true;
@@ -92,7 +93,8 @@ public partial class MainViewModel : ObservableObject
             _store.SaveDocument(tab.Document);
         }
 
-        _store.SaveActiveDocumentId(SelectedTab?.Document.Id);
+        var activeQuery = SelectedTab as QueryTabViewModel;
+        _store.SaveActiveDocumentId(activeQuery?.Document.Id);
         _store.SaveSettings(Settings);
     }
 
@@ -317,6 +319,29 @@ public partial class MainViewModel : ObservableObject
         SelectedTab = tab;
     }
 
+    /// <summary>关闭工作区标签。查询标签会写回配置库。</summary>
+    public void CloseTab(WorkspaceTabViewModel tab, string? editorText)
+    {
+        if (tab is QueryTabViewModel query)
+        {
+            if (editorText is not null)
+            {
+                query.SqlText = editorText;
+            }
+
+            query.Document.SqlText = query.SqlText;
+            query.Document.IsOpen = false;
+            query.Document.UpdatedAt = DateTime.UtcNow;
+            _store.SaveDocument(query.Document);
+        }
+
+        Tabs.Remove(tab);
+        if (SelectedTab == tab)
+        {
+            SelectedTab = Tabs.LastOrDefault();
+        }
+    }
+
     [RelayCommand]
     private void NewConnection()
     {
@@ -434,8 +459,9 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ExecuteAsync()
     {
-        if (SelectedTab is null)
+        if (SelectedTab is not QueryTabViewModel queryTab)
         {
+            Message = "请先打开或选中一个查询标签。";
             return;
         }
 
@@ -458,18 +484,18 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            SelectedTab.Document.SqlText = SelectedTab.SqlText;
-            SelectedTab.Document.UpdatedAt = DateTime.UtcNow;
-            _store.SaveDocument(SelectedTab.Document);
+            queryTab.Document.SqlText = queryTab.SqlText;
+            queryTab.Document.UpdatedAt = DateTime.UtcNow;
+            _store.SaveDocument(queryTab.Document);
             var session = OpenSession(profile);
-            var results = await session.ExecuteAsync(SelectedTab.SqlText, Settings, confirmAll, CancellationToken.None);
+            var results = await session.ExecuteAsync(queryTab.SqlText, Settings, confirmAll, CancellationToken.None);
             var table = results.LastOrDefault();
             ShowResult(table);
             if (table is not null)
             {
                 ElapsedText = $"{table.Elapsed.TotalMilliseconds:0} ms";
                 AffectedText = table.Rewritten ? $"{table.AffectedRows} 行" : $"{table.AffectedRows} 行（未按取数方式改写）";
-                _store.AddHistory(profile.Id, SelectedTab.SqlText, (long)table.Elapsed.TotalMilliseconds, failed: false);
+                _store.AddHistory(profile.Id, queryTab.SqlText, (long)table.Elapsed.TotalMilliseconds, failed: false);
             }
         }
         catch (Exception ex)
@@ -477,12 +503,144 @@ public partial class MainViewModel : ObservableObject
             Message = ex is VeeyaException veeya ? veeya.Message : ex.Message;
             try
             {
-                _store.AddHistory(profile.Id, SelectedTab.SqlText, 0, failed: true);
+                _store.AddHistory(profile.Id, queryTab.SqlText, 0, failed: true);
             }
             catch
             {
                 // 历史写入失败不挡住错误提示。
             }
+        }
+    }
+
+    /// <summary>从表节点打开表设计标签。</summary>
+    [RelayCommand]
+    private async Task DesignTableAsync()
+    {
+        var node = SelectedNode;
+        if (node?.Table is null)
+        {
+            Message = "请先选择一张表。";
+            return;
+        }
+
+        var profile = node.Owner;
+        if (profile is null)
+        {
+            Message = "找不到该表所属的连接。";
+            return;
+        }
+
+        var existing = Tabs.OfType<TableDesignTabViewModel>()
+            .FirstOrDefault(tab => ReferenceEquals(tab.TableNode, node));
+        if (existing is not null)
+        {
+            SelectedTab = existing;
+            return;
+        }
+
+        try
+        {
+            var session = OpenSession(profile);
+            var catalog = node.DatabaseName;
+            if (profile.Kind is DatabaseKind.PostgreSql or DatabaseKind.SqlServer
+                && !string.IsNullOrWhiteSpace(catalog))
+            {
+                session.UseDatabase(catalog);
+            }
+
+            var schema = node.SchemaName ?? node.Table.Schema;
+            var mysqlCatalog = profile.Kind == DatabaseKind.MySql ? catalog : null;
+            var model = await session.LoadTableDesignAsync(
+                mysqlCatalog,
+                string.IsNullOrWhiteSpace(schema) ? null : schema,
+                node.Table.Name,
+                node.Table.Comment,
+                CancellationToken.None);
+
+            var tab = new TableDesignTabViewModel(
+                profile,
+                node,
+                model,
+                OpenSession,
+                text => Message = text,
+                () => AfterTableDesignSaved(node, profile));
+            Tabs.Add(tab);
+            SelectedTab = tab;
+            Message = profile.IsReadOnly
+                ? "已打开表设计（只读连接，不能保存）。"
+                : $"已打开「{model.QualifiedName}」的设计页。";
+        }
+        catch (Exception ex)
+        {
+            Message = ex.GetBaseException().Message;
+        }
+    }
+
+    /// <summary>保存表设计：差异 → 确认 → 执行。</summary>
+    public async Task SaveTableDesignAsync(TableDesignTabViewModel tab)
+    {
+        if (!tab.CanEdit)
+        {
+            Message = "只读连接不能保存表结构变更。";
+            return;
+        }
+
+        ScriptBatch batch;
+        try
+        {
+            batch = tab.BuildBatch();
+        }
+        catch (Exception ex)
+        {
+            Message = ex.GetBaseException().Message;
+            return;
+        }
+
+        if (batch.IsEmpty)
+        {
+            Message = "没有结构变更。";
+            return;
+        }
+
+        var dialog = new DdlConfirmWindow(batch.CombinedText)
+        {
+            Owner = System.Windows.Application.Current.MainWindow
+        };
+        if (dialog.ShowDialog() != true || !dialog.Confirmed)
+        {
+            return;
+        }
+
+        var result = await tab.ApplyAsync(batch);
+        if (result.Succeeded)
+        {
+            Message = $"已执行 {result.ExecutedCount} 条 DDL。";
+            AfterTableDesignSaved(tab.TableNode, tab.Profile);
+        }
+        else
+        {
+            var done = result.ExecutedCount > 0
+                ? $"已执行 {result.ExecutedCount} 条后失败（不会自动回滚）。"
+                : "执行失败。";
+            Message = $"{done} {result.ErrorMessage}";
+        }
+    }
+
+    private void AfterTableDesignSaved(StructureNode node, ConnectionProfile profile)
+    {
+        var database = node.DatabaseName
+            ?? (profile.Kind == DatabaseKind.Sqlite ? string.Empty : CurrentDatabase(profile));
+        Catalog.Invalidate(profile.Slot, string.IsNullOrWhiteSpace(database) ? null : database);
+        if (node.Table is not null)
+        {
+            node.Title = FormatTable(node.Table);
+        }
+
+        // 父节点允许折叠后再展开以重载表清单（改名后）。
+        var parent = node.Parent;
+        if (parent is not null)
+        {
+            parent.Loaded = false;
         }
     }
 
@@ -509,7 +667,7 @@ public partial class MainViewModel : ObservableObject
         if (dialog.Deleted is not null)
         {
             _store.DeleteDocument(dialog.Deleted.Id);
-            var open = Tabs.FirstOrDefault(tab => tab.Document.Id == dialog.Deleted.Id);
+            var open = Tabs.OfType<QueryTabViewModel>().FirstOrDefault(tab => tab.Document.Id == dialog.Deleted.Id);
             if (open is not null)
             {
                 Tabs.Remove(open);
@@ -518,7 +676,7 @@ public partial class MainViewModel : ObservableObject
 
         if (dialog.ScriptToOpen is not null)
         {
-            var existing = Tabs.FirstOrDefault(tab => tab.Document.Id == dialog.ScriptToOpen.Id);
+            var existing = Tabs.OfType<QueryTabViewModel>().FirstOrDefault(tab => tab.Document.Id == dialog.ScriptToOpen.Id);
             if (existing is null)
             {
                 dialog.ScriptToOpen.IsOpen = true;

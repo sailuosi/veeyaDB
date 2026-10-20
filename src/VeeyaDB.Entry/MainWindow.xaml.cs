@@ -32,7 +32,7 @@ public partial class MainWindow : Window
                 _editing.SqlText = Editor.Text;
             }
         };
-        LoadEditor(model.SelectedTab);
+        SyncWorkspace(model.SelectedTab);
         ApplyHighlighting();
     }
 
@@ -106,6 +106,24 @@ public partial class MainWindow : Window
 
     private void DeleteConnection(object sender, RoutedEventArgs e) => _model.DeleteConnectionCommand.Execute(null);
 
+    private void DesignTable(object sender, RoutedEventArgs e) => _model.DesignTableCommand.Execute(null);
+
+    private async void OnDesignSave(object? sender, EventArgs e)
+    {
+        if (DesignHost.DataContext is TableDesignTabViewModel tab)
+        {
+            await _model.SaveTableDesignAsync(tab);
+        }
+    }
+
+    private void CloseTab(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: WorkspaceTabViewModel tab })
+        {
+            _model.CloseTab(tab, tab == _model.SelectedTab ? Editor.Text : null);
+        }
+    }
+
     private void ApplyHighlighting()
     {
         var kind = _model.SelectedNode?.Owner?.Kind
@@ -120,7 +138,24 @@ public partial class MainWindow : Window
             _editing.SqlText = Editor.Text;
         }
 
-        LoadEditor(_model.SelectedTab);
+        SyncWorkspace(_model.SelectedTab);
+    }
+
+    private void SyncWorkspace(WorkspaceTabViewModel? tab)
+    {
+        if (tab is TableDesignTabViewModel design)
+        {
+            QueryWorkspace.Visibility = Visibility.Collapsed;
+            DesignHost.Visibility = Visibility.Visible;
+            DesignHost.DataContext = design;
+            _editing = null;
+            return;
+        }
+
+        DesignHost.Visibility = Visibility.Collapsed;
+        DesignHost.DataContext = null;
+        QueryWorkspace.Visibility = Visibility.Visible;
+        LoadEditor(tab as QueryTabViewModel);
     }
 
     private void LoadEditor(QueryTabViewModel? tab)
