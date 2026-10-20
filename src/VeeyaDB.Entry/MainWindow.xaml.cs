@@ -54,6 +54,37 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnNodeCollapsed(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TreeViewItem item || item.DataContext is not StructureNode node)
+        {
+            return;
+        }
+
+        // 仅处理连接/库/模式节点；加载失败后折叠再展开可重试。
+        if (node.IsPlaceholder || node.Table is not null)
+        {
+            return;
+        }
+
+        if (node.Profile is null && !node.IsDatabaseNode && !node.IsSchemaNode)
+        {
+            return;
+        }
+
+        if (!node.Loaded)
+        {
+            node.Children.Clear();
+            node.Children.Add(new StructureNode
+            {
+                Parent = node,
+                Title = "加载中…",
+                IsPlaceholder = true,
+                Loaded = true
+            });
+        }
+    }
+
     private void OnNodeSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         _model.SelectedNode = e.NewValue as StructureNode;

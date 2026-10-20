@@ -6,19 +6,23 @@ namespace VeeyaDB.Entry.ViewModels;
 
 /// <summary>
 /// 左侧结构树节点。
+/// 层级：连接 → 数据库 →（SQL Server / PostgreSQL）模式 → 表；MySQL 无模式层；SQLite 连接下直接是表。
 /// </summary>
 public sealed class StructureNode
 {
     /// <summary>子节点。</summary>
     public ObservableCollection<StructureNode> Children { get; } = [];
 
-    /// <summary>连接位。库节点和表节点为空。</summary>
+    /// <summary>连接位。库、模式、表节点为空。</summary>
     public ConnectionProfile? Profile { get; set; }
 
-    /// <summary>库名。连接节点和表节点为空。</summary>
+    /// <summary>数据库名。连接节点为空；模式/表节点继承所属库。</summary>
+    public string? DatabaseName { get; init; }
+
+    /// <summary>模式名（如 public、dbo）。仅 SQL Server / PostgreSQL 的模式节点与其下表使用。</summary>
     public string? SchemaName { get; init; }
 
-    /// <summary>表。连接节点和库节点为空。</summary>
+    /// <summary>表。连接、库、模式节点为空。</summary>
     public TableNode? Table { get; init; }
 
     /// <summary>占位子节点，用来让树显示展开箭头。</summary>
@@ -27,7 +31,17 @@ public sealed class StructureNode
     /// <summary>节点标题。</summary>
     public string Title { get; set; } = string.Empty;
 
-    /// <summary>图标种类：数据库产品、库、表或加载占位。</summary>
+    /// <summary>是否为数据库节点（其下是模式或表）。</summary>
+    public bool IsDatabaseNode =>
+        Profile is null && Table is null && !IsPlaceholder
+        && DatabaseName is not null && SchemaName is null;
+
+    /// <summary>是否为模式节点（其下是表）。</summary>
+    public bool IsSchemaNode =>
+        Profile is null && Table is null && !IsPlaceholder
+        && SchemaName is not null;
+
+    /// <summary>图标种类。</summary>
     public string IconKind
     {
         get
@@ -42,7 +56,12 @@ public sealed class StructureNode
                 return "Table";
             }
 
-            if (SchemaName is not null)
+            if (IsSchemaNode)
+            {
+                return "Schema";
+            }
+
+            if (IsDatabaseNode)
             {
                 return "Database";
             }

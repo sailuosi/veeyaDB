@@ -10,17 +10,22 @@ namespace VeeyaDB.Core;
 /// </summary>
 public sealed class UserSession : IDisposable
 {
-    private readonly DBInstance _database;
+    private DBInstance _database;
+    private string _activeDatabase;
     private CancellationTokenSource? _current;
 
-    private UserSession(ConnectionProfile profile, DBInstance database)
+    private UserSession(ConnectionProfile profile, DBInstance database, string activeDatabase)
     {
         Profile = profile;
         _database = database;
+        _activeDatabase = activeDatabase;
     }
 
     /// <summary>打开这个会话时使用的连接位。</summary>
     public ConnectionProfile Profile { get; }
+
+    /// <summary>当前会话实际连上的数据库名。</summary>
+    public string ActiveDatabase => _activeDatabase;
 
     /// <summary>按已分配的连接位登记并打开会话。</summary>
     public static UserSession Open(ConnectionProfile profile)
@@ -30,70 +35,149 @@ public sealed class UserSession : IDisposable
             throw new VeeyaException("连接", "这条连接还没有分配连接位。");
         }
 
+        var database = string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase;
         var config = new DataBase
         {
             name = profile.Name,
             dbType = ToMooType(profile.Kind),
-            DBConnectStr = BuildConnectionString(profile),
-            databaseName = string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase,
+            DBConnectStr = BuildConnectionString(profile, database),
+            databaseName = database,
             writable = !profile.IsReadOnly
         };
         DBCash.Mount(profile.Slot, config);
-        return new UserSession(profile, DBCash.Get(profile.Slot));
+        return new UserSession(profile, DBCash.Get(profile.Slot), database ?? string.Empty);
     }
 
-    /// <summary>读取指定库的表。schema 为空时使用会话当前库。</summary>
-    public async Task<IReadOnlyList<TableNode>> ListTablesAsync(string? schema, CancellationToken cancellationToken)
+    /// <summary>
+    /// 切换到指定数据库（PostgreSQL / SQL Server 浏览其他库时需要重连）。
+    /// MySQL 通常不必切换，目录 SQL 可带库名。
+    /// </summary>
+    public void UseDatabase(string database)
     {
-        var sql = ApplySchema(_database.dialect.sentence.GetTableInfoListSql, schema);
-        var tables = await _database.useSQL().exeQueryAsync<DbTableInfo>(new SQLCmd(sql));
-        cancellationToken.ThrowIfCancellationRequested();
-        return tables
-            .Where(table => !string.IsNullOrWhiteSpace(table.Name))
-            .Select(table => new TableNode
-            {
-                Name = table.Name,
-                Schema = table.Schema ?? string.Empty,
-                Comment = table.Comment ?? string.Empty
-            })
-            .ToList();
-    }
-
-    /// <summary>读取指定库的视图。schema 为空时使用会话当前库。</summary>
-    public async Task<IReadOnlyList<CatalogObject>> ListViewsAsync(string? schema, CancellationToken cancellationToken)
-    {
-        var sql = _database.dialect.sentence.GetViewInfoListSql;
-        if (string.IsNullOrWhiteSpace(sql))
+        if (string.IsNullOrWhiteSpace(database))
         {
-            return [];
+            return;
         }
 
-        sql = ApplySchema(sql, schema);
-        var table = await _database.useSQL().exeQueryAsync(new SQLCmd(sql));
-        cancellationToken.ThrowIfCancellationRequested();
-        var views = new List<CatalogObject>();
-        foreach (DataRow row in table.Rows)
+        if (string.Equals(_activeDatabase, database, StringComparison.OrdinalIgnoreCase))
         {
-            var name = ReadCell(row, "Name", "name", "TABLE_NAME", "view_name");
-            if (string.IsNullOrWhiteSpace(name))
+            return;
+        }
+
+        var config = new DataBase
+        {
+            name = Profile.Name,
+            dbType = ToMooType(Profile.Kind),
+            DBConnectStr = BuildConnectionString(Profile, database),
+            databaseName = database,
+            writable = !Profile.IsReadOnly
+        };
+        DBCash.Mount(Profile.Slot, config);
+        _database = DBCash.Get(Profile.Slot);
+        _activeDatabase = database;
+    }
+
+    /// <summary>读取当前库下的模式名（PostgreSQL / SQL Server）。</summary>
+    public Task<IReadOnlyList<string>> ListSchemasAsync(CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var sql = Profile.Kind switch
             {
-                continue;
+                DatabaseKind.PostgreSql =>
+                    "SELECT nspname AS Name FROM pg_namespace " +
+                    "WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema' " +
+                    "ORDER BY nspname",
+                DatabaseKind.SqlServer =>
+                    "SELECT name AS Name FROM sys.schemas " +
+                    "WHERE name NOT IN ('guest','INFORMATION_SCHEMA','sys') " +
+                    "AND name NOT LIKE 'db_%' ORDER BY name",
+                _ => null
+            };
+            if (sql is null)
+            {
+                return (IReadOnlyList<string>)[];
             }
 
-            views.Add(new CatalogObject
+            var table = _database.useSQL().exeQuery(new SQLCmd(sql));
+            cancellationToken.ThrowIfCancellationRequested();
+            var names = new List<string>();
+            foreach (DataRow row in table.Rows)
             {
-                Name = name,
-                Schema = ReadCell(row, "Schema", "schema") ?? string.Empty,
-                Comment = ReadCell(row, "Comment", "Description", "description") ?? string.Empty,
-                Kind = CatalogObjectKind.View
-            });
-        }
+                var name = Convert.ToString(row[0]) ?? string.Empty;
+                if (name.Length > 0)
+                {
+                    names.Add(name);
+                }
+            }
 
-        return views;
-    }
+            return (IReadOnlyList<string>)names;
+        }, cancellationToken);
 
-    /// <summary>读取指定表或视图的列。</summary>
-    public async Task<IReadOnlyList<ColumnNode>> ListColumnsAsync(string? schema, string tableName, CancellationToken cancellationToken)
+    /// <summary>
+    /// 读取表清单。
+    /// <paramref name="catalog"/>：MySQL 下的数据库名；其它库可空。
+    /// <paramref name="schema"/>：PostgreSQL / SQL Server 的模式名（如 public、dbo）。
+    /// </summary>
+    public Task<IReadOnlyList<TableNode>> ListTablesAsync(string? catalog, string? schema, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var sql = ResolveTableListSql(catalog, schema);
+            var tables = _database.useSQL().exeQuery<DbTableInfo>(new SQLCmd(sql));
+            cancellationToken.ThrowIfCancellationRequested();
+            return (IReadOnlyList<TableNode>)tables
+                .Where(table => !string.IsNullOrWhiteSpace(table.Name))
+                .Select(table => new TableNode
+                {
+                    Name = table.Name,
+                    Schema = string.IsNullOrWhiteSpace(table.Schema) ? schema ?? string.Empty : table.Schema,
+                    Comment = table.Comment ?? string.Empty
+                })
+                .ToList();
+        }, cancellationToken);
+
+    /// <summary>读取视图清单。参数含义同 <see cref="ListTablesAsync"/>。</summary>
+    public Task<IReadOnlyList<CatalogObject>> ListViewsAsync(string? catalog, string? schema, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var sql = ResolveViewListSql(catalog, schema);
+            if (string.IsNullOrWhiteSpace(sql))
+            {
+                return (IReadOnlyList<CatalogObject>)[];
+            }
+
+            var table = _database.useSQL().exeQuery(new SQLCmd(sql));
+            cancellationToken.ThrowIfCancellationRequested();
+            var views = new List<CatalogObject>();
+            foreach (DataRow row in table.Rows)
+            {
+                var name = ReadCell(row, "Name", "name", "TABLE_NAME", "view_name");
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    continue;
+                }
+
+                views.Add(new CatalogObject
+                {
+                    Name = name,
+                    Schema = schema ?? ReadCell(row, "Schema", "schema") ?? string.Empty,
+                    Comment = ReadCell(row, "Comment", "Description", "description") ?? string.Empty,
+                    Kind = CatalogObjectKind.View
+                });
+            }
+
+            return (IReadOnlyList<CatalogObject>)views;
+        }, cancellationToken);
+
+    /// <summary>
+    /// 读取指定表或视图的列。
+    /// <paramref name="catalog"/>：MySQL 数据库名；其它库可空。
+    /// <paramref name="schema"/>：PostgreSQL / SQL Server 模式名。
+    /// </summary>
+    public async Task<IReadOnlyList<ColumnNode>> ListColumnsAsync(
+        string? catalog,
+        string? schema,
+        string tableName,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(tableName))
         {
@@ -130,33 +214,39 @@ public sealed class UserSession : IDisposable
         }
 
         var escaped = tableName.Replace("'", "''", StringComparison.Ordinal);
-        var sql = ApplySchema(string.Format(System.Globalization.CultureInfo.InvariantCulture, template, escaped), schema);
+        var sql = ApplyCatalogAndSchema(
+            string.Format(System.Globalization.CultureInfo.InvariantCulture, template, escaped),
+            catalog,
+            schema);
         var table = await _database.useSQL().exeQueryAsync(new SQLCmd(sql));
         cancellationToken.ThrowIfCancellationRequested();
         return MapColumns(table);
     }
 
     /// <summary>读取服务器上的数据库名。</summary>
-    public async Task<IReadOnlyList<string>> ListDatabasesAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> ListDatabasesAsync(CancellationToken cancellationToken)
     {
         if (Profile.Kind == DatabaseKind.Sqlite)
         {
-            return [];
+            return Task.FromResult<IReadOnlyList<string>>([]);
         }
 
-        var table = await _database.useSQL().exeQueryAsync(new SQLCmd(_database.dialect.sentence.GetDataBaseSql));
-        cancellationToken.ThrowIfCancellationRequested();
-        var names = new List<string>();
-        foreach (DataRow row in table.Rows)
+        return Task.Run(() =>
         {
-            var name = Convert.ToString(row[0]) ?? string.Empty;
-            if (name.Length > 0)
+            var table = _database.useSQL().exeQuery(new SQLCmd(_database.dialect.sentence.GetDataBaseSql));
+            cancellationToken.ThrowIfCancellationRequested();
+            var names = new List<string>();
+            foreach (DataRow row in table.Rows)
             {
-                names.Add(name);
+                var name = Convert.ToString(row[0]) ?? string.Empty;
+                if (name.Length > 0)
+                {
+                    names.Add(name);
+                }
             }
-        }
 
-        return names;
+            return (IReadOnlyList<string>)names;
+        }, cancellationToken);
     }
 
     /// <summary>
@@ -309,15 +399,68 @@ public sealed class UserSession : IDisposable
         return columns;
     }
 
-    private static string ApplySchema(string sql, string? schema)
+    private string ResolveTableListSql(string? catalog, string? schema)
     {
-        if (string.IsNullOrWhiteSpace(schema) || string.IsNullOrWhiteSpace(sql))
+        if (Profile.Kind == DatabaseKind.SqlServer && !string.IsNullOrWhiteSpace(schema))
+        {
+            var lit = schema.Replace("'", "''", StringComparison.Ordinal);
+            return
+                "SELECT t.name AS Name, Convert(varchar(max), ep.value) as Comment " +
+                "FROM sys.tables t " +
+                "INNER JOIN sys.schemas s ON t.schema_id = s.schema_id " +
+                "LEFT JOIN sys.extended_properties ep ON ep.major_id = t.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description' " +
+                $"WHERE s.name = '{lit}' ORDER BY t.name";
+        }
+
+        return ApplyCatalogAndSchema(_database.dialect.sentence.GetTableInfoListSql, catalog, schema);
+    }
+
+    private string? ResolveViewListSql(string? catalog, string? schema)
+    {
+        if (Profile.Kind == DatabaseKind.SqlServer && !string.IsNullOrWhiteSpace(schema))
+        {
+            var lit = schema.Replace("'", "''", StringComparison.Ordinal);
+            return
+                "SELECT v.name AS Name, Convert(varchar(max), ep.value) as Comment " +
+                "FROM sys.views v " +
+                "INNER JOIN sys.schemas s ON v.schema_id = s.schema_id " +
+                "LEFT JOIN sys.extended_properties ep ON ep.major_id = v.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description' " +
+                $"WHERE s.name = '{lit}' ORDER BY v.name";
+        }
+
+        var sql = _database.dialect.sentence.GetViewInfoListSql;
+        if (string.IsNullOrWhiteSpace(sql))
         {
             return sql;
         }
 
-        var literal = "'" + schema.Replace("'", "''", StringComparison.Ordinal) + "'";
-        return sql.Replace("(select database())", literal, StringComparison.OrdinalIgnoreCase);
+        return ApplyCatalogAndSchema(sql, catalog, schema);
+    }
+
+    /// <summary>
+    /// 把方言 SQL 里的当前库 / 当前模式占位换成显式名字。
+    /// MySQL：替换 <c>(select database())</c>；PostgreSQL：替换 <c>current_schema()</c>。
+    /// </summary>
+    private static string ApplyCatalogAndSchema(string sql, string? catalog, string? schema)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            return sql;
+        }
+
+        if (!string.IsNullOrWhiteSpace(catalog))
+        {
+            var lit = "'" + catalog.Replace("'", "''", StringComparison.Ordinal) + "'";
+            sql = sql.Replace("(select database())", lit, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!string.IsNullOrWhiteSpace(schema))
+        {
+            var lit = "'" + schema.Replace("'", "''", StringComparison.Ordinal) + "'";
+            sql = sql.Replace("current_schema()", lit, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return sql;
     }
 
     private static string? ReadCell(DataRow row, params string[] names)
@@ -363,17 +506,20 @@ public sealed class UserSession : IDisposable
     };
 
     /// <summary>按连接位配置生成 mooSQL 连接串。</summary>
-    public static string BuildConnectionString(ConnectionProfile profile)
+    public static string BuildConnectionString(ConnectionProfile profile) =>
+        BuildConnectionString(profile, string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase);
+
+    /// <summary>按指定数据库名生成连接串（用于切换库）。</summary>
+    public static string BuildConnectionString(ConnectionProfile profile, string? database)
     {
-        var database = string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase;
         var port = ConnectionDefaults.ResolvePort(profile.Kind, profile.Port);
         return profile.Kind switch
         {
             DatabaseKind.SqlServer => profile.IntegratedSecurity
-                ? $"Server={profile.Host}{(port > 0 ? "," + port : "")};Database={database};Integrated Security=True;TrustServerCertificate=True"
-                : $"Server={profile.Host}{(port > 0 ? "," + port : "")};Database={database};User Id={profile.UserName};Password={profile.Password};TrustServerCertificate=True",
-            DatabaseKind.MySql => $"Server={profile.Host};Port={port};Database={database};User ID={profile.UserName};Password={profile.Password}",
-            DatabaseKind.PostgreSql => $"Host={profile.Host};Port={port};Database={database};Username={profile.UserName};Password={profile.Password}",
+                ? $"Server={profile.Host}{(port > 0 ? "," + port : "")};Database={database};Integrated Security=True;TrustServerCertificate=True;Connect Timeout=15"
+                : $"Server={profile.Host}{(port > 0 ? "," + port : "")};Database={database};User Id={profile.UserName};Password={profile.Password};TrustServerCertificate=True;Connect Timeout=15",
+            DatabaseKind.MySql => $"Server={profile.Host};Port={port};Database={database};User ID={profile.UserName};Password={profile.Password};Connection Timeout=15",
+            DatabaseKind.PostgreSql => $"Host={profile.Host};Port={port};Database={database};Username={profile.UserName};Password={profile.Password};Timeout=15",
             DatabaseKind.Sqlite => $"Data Source={profile.FilePath}",
             _ => throw new VeeyaException("连接", "不支持的数据库种类。")
         };

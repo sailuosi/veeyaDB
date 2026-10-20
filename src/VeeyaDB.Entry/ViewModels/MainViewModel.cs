@@ -96,10 +96,14 @@ public partial class MainViewModel : ObservableObject
         _store.SaveSettings(Settings);
     }
 
-    /// <summary>展开连接或库节点时加载子节点。</summary>
+    /// <summary>
+    /// 展开节点时加载子节点。
+    /// 连接 → 数据库；数据库 →（PG/MSSQL）模式或（MySQL）表；模式 → 表；SQLite 连接下直接是表。
+    /// </summary>
     public async Task LoadTablesAsync(StructureNode node)
     {
-        if (node.Loaded || node.IsPlaceholder || (node.Profile is null && node.SchemaName is null))
+        if (node.Loaded || node.IsPlaceholder
+            || (node.Profile is null && !node.IsDatabaseNode && !node.IsSchemaNode))
         {
             return;
         }
@@ -114,82 +118,138 @@ public partial class MainViewModel : ObservableObject
         {
             var session = OpenSession(profile);
             node.Children.Clear();
-            if (node.Profile is not null
-                && profile.Kind == DatabaseKind.MySql
-                && string.IsNullOrWhiteSpace(CurrentDatabase(profile)))
-            {
-                var names = await session.ListDatabasesAsync(CancellationToken.None);
-                foreach (var name in names)
-                {
-                    node.Children.Add(Expandable(new StructureNode
-                    {
-                        Parent = node,
-                        SchemaName = name,
-                        Title = name
-                    }));
-                }
 
-                Message = names.Count == 0 ? "服务器上没有可见的数据库。" : $"已列出 {names.Count} 个数据库。";
-            }
-            else
+            if (node.Profile is not null)
             {
-                var schema = node.SchemaName ?? CurrentDatabase(profile);
-                var tables = await session.ListTablesAsync(schema, CancellationToken.None);
-                IReadOnlyList<CatalogObject> views = [];
-                try
+                if (profile.Kind == DatabaseKind.Sqlite)
                 {
-                    views = await session.ListViewsAsync(schema, CancellationToken.None);
+                    await LoadObjectChildrenAsync(session, node, profile, catalog: null, schema: null);
                 }
-                catch
+                else
                 {
-                    // 视图清单失败不挡住表树。
-                }
-
-                foreach (var table in tables)
-                {
-                    if (!Matches(table))
+                    var names = await session.ListDatabasesAsync(CancellationToken.None);
+                    foreach (var name in names)
                     {
-                        continue;
+                        node.Children.Add(Expandable(new StructureNode
+                        {
+                            Parent = node,
+                            DatabaseName = name,
+                            Title = name
+                        }));
                     }
 
-                    node.Children.Add(new StructureNode
+                    Message = names.Count == 0 ? "服务器上没有可见的数据库。" : $"已列出 {names.Count} 个数据库。";
+                }
+            }
+            else if (node.IsDatabaseNode)
+            {
+                var database = node.DatabaseName!;
+                if (profile.Kind is DatabaseKind.PostgreSql or DatabaseKind.SqlServer)
+                {
+                    session.UseDatabase(database);
+                    var schemas = await session.ListSchemasAsync(CancellationToken.None);
+                    foreach (var schemaName in schemas)
                     {
-                        Parent = node,
-                        Table = table,
-                        Title = FormatTable(table),
-                        Loaded = true
-                    });
+                        node.Children.Add(Expandable(new StructureNode
+                        {
+                            Parent = node,
+                            DatabaseName = database,
+                            SchemaName = schemaName,
+                            Title = schemaName
+                        }));
+                    }
+
+                    Message = schemas.Count == 0 ? "这个库里没有可见的模式。" : $"已列出 {schemas.Count} 个模式。";
+                }
+                else
+                {
+                    // MySQL：库下直接是表。
+                    await LoadObjectChildrenAsync(session, node, profile, catalog: database, schema: null);
+                }
+            }
+            else if (node.IsSchemaNode)
+            {
+                var database = node.DatabaseName ?? CurrentDatabase(profile);
+                if (!string.IsNullOrWhiteSpace(database)
+                    && profile.Kind is DatabaseKind.PostgreSql or DatabaseKind.SqlServer)
+                {
+                    session.UseDatabase(database);
                 }
 
-                var database = schema ?? string.Empty;
-                var catalogSchema = string.Empty;
-                var objects = tables
-                    .Select(table => new CatalogObject
-                    {
-                        Name = table.Name,
-                        Schema = table.Schema,
-                        Comment = table.Comment,
-                        Kind = CatalogObjectKind.Table
-                    })
-                    .Concat(views)
-                    .ToList();
-                _catalog.Invalidate(profile.Slot, database);
-                _catalog.PutObjects(profile.Slot, database, catalogSchema, objects);
-
-                Message = node.Children.Count == 0 ? "这个库里没有表。" : string.Empty;
+                await LoadObjectChildrenAsync(session, node, profile, catalog: null, schema: node.SchemaName);
             }
 
             node.Loaded = true;
         }
         catch (Exception ex)
         {
-            if (node.Children.Count == 0)
+            node.Children.Clear();
+            node.Children.Add(new StructureNode
             {
-                Expandable(node);
+                Parent = node,
+                Title = "加载失败（折叠后重试）",
+                IsPlaceholder = true,
+                Loaded = true
+            });
+            // 保持 Loaded=false，折叠再展开时可重试。
+            node.Loaded = false;
+            Message = ex.GetBaseException().Message;
+        }
+    }
+
+    /// <summary>在当前节点下挂载表/视图，并写入补全缓存。</summary>
+    private async Task LoadObjectChildrenAsync(
+        UserSession session,
+        StructureNode node,
+        ConnectionProfile profile,
+        string? catalog,
+        string? schema)
+    {
+        var tables = await session.ListTablesAsync(catalog, schema, CancellationToken.None);
+        IReadOnlyList<CatalogObject> views = [];
+        try
+        {
+            views = await session.ListViewsAsync(catalog, schema, CancellationToken.None);
+        }
+        catch
+        {
+            // 视图清单失败不挡住表树。
+        }
+
+        foreach (var table in tables)
+        {
+            if (!Matches(table))
+            {
+                continue;
             }
 
-            Message = ex.Message;
+            node.Children.Add(new StructureNode
+            {
+                Parent = node,
+                DatabaseName = node.DatabaseName ?? catalog,
+                SchemaName = schema ?? node.SchemaName,
+                Table = table,
+                Title = FormatTable(table),
+                Loaded = true
+            });
         }
+
+        var database = node.DatabaseName ?? catalog ?? CurrentDatabase(profile) ?? string.Empty;
+        var catalogSchema = schema ?? string.Empty;
+        var objects = tables
+            .Select(table => new CatalogObject
+            {
+                Name = table.Name,
+                Schema = table.Schema,
+                Comment = table.Comment,
+                Kind = CatalogObjectKind.Table
+            })
+            .Concat(views)
+            .ToList();
+        _catalog.Invalidate(profile.Slot, database);
+        _catalog.PutObjects(profile.Slot, database, catalogSchema, objects);
+
+        Message = node.Children.Count == 0 ? "这里没有表。" : string.Empty;
     }
 
     /// <summary>构造当前选中连接的补全上下文；没有连接时返回空。</summary>
@@ -201,13 +261,18 @@ public partial class MainViewModel : ObservableObject
             return null;
         }
 
-        var database = SelectedNode?.SchemaName
-            ?? (SelectedNode?.Table is not null ? SelectedNode.Parent?.SchemaName : null)
-            ?? CurrentDatabase(profile);
-        database ??= string.Empty;
-        var schema = string.Empty;
+        var selected = SelectedNode;
+        var database = selected?.DatabaseName
+            ?? (selected?.Table is not null ? selected.Parent?.DatabaseName : null)
+            ?? CurrentDatabase(profile)
+            ?? string.Empty;
+        var schema = selected?.SchemaName
+            ?? (selected?.Table is not null ? selected.Parent?.SchemaName : null)
+            ?? string.Empty;
         var objects = _catalog.GetObjects(profile.Slot, database, schema);
         var session = OpenSession(profile);
+        var mysqlCatalog = profile.Kind == DatabaseKind.MySql ? database : null;
+        var objectSchema = profile.Kind is DatabaseKind.PostgreSql or DatabaseKind.SqlServer ? schema : null;
         return new CompletionScope
         {
             Slot = profile.Slot,
@@ -216,7 +281,7 @@ public partial class MainViewModel : ObservableObject
             Schema = schema,
             Objects = objects,
             Cache = _catalog,
-            LoadColumnsAsync = (tableName, ct) => session.ListColumnsAsync(database, tableName, ct)
+            LoadColumnsAsync = (tableName, ct) => session.ListColumnsAsync(mysqlCatalog, objectSchema, tableName, ct)
         };
     }
 
@@ -497,7 +562,7 @@ public partial class MainViewModel : ObservableObject
 
     private void ReloadLoaded(StructureNode node)
     {
-        if (node.Loaded && (node.Profile is not null || node.SchemaName is not null))
+        if (node.Loaded && (node.Profile is not null || node.IsDatabaseNode || node.IsSchemaNode))
         {
             node.Loaded = false;
             _ = LoadTablesAsync(node);

@@ -53,6 +53,12 @@
                                                     <DataTrigger Binding="{Binding IconKind}" Value="Sqlite">
                                                         <Setter Property="ContentTemplate" Value="{StaticResource SqliteIcon}" />
                                                     </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="Database">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource DatabaseIcon}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IconKind}" Value="Schema">
+                                                        <Setter Property="ContentTemplate" Value="{StaticResource DatabaseIcon}" />
+                                                    </DataTrigger>
                                                     <DataTrigger Binding="{Binding IconKind}" Value="Table">
                                                         <Setter Property="ContentTemplate" Value="{StaticResource TableIcon}" />
                                                     </DataTrigger>
@@ -90,6 +96,7 @@
                                 <Setter Property="ContextMenu" Value="{StaticResource ConnectionContextMenu}" />
                                 <Setter Property="ItemContainerStyle" Value="{DynamicResource VeeyaTreeItem}" />
                                 <EventSetter Event="Expanded" Handler="OnNodeExpanded" />
+                                <EventSetter Event="Collapsed" Handler="OnNodeCollapsed" />
                                 <EventSetter Event="PreviewMouseRightButtonDown" Handler="OnTreeRightButtonDown" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding Profile}" Value="{x:Null}">
