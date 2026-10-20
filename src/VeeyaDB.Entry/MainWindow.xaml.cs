@@ -60,6 +60,21 @@ public partial class MainWindow : Window
         ApplyHighlighting();
     }
 
+    private void OnTreeRightButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is TreeViewItem item)
+        {
+            item.IsSelected = true;
+            item.Focus();
+        }
+    }
+
+    private void EditConnection(object sender, RoutedEventArgs e) => _model.EditConnectionCommand.Execute(null);
+
+    private void CopyConnection(object sender, RoutedEventArgs e) => _model.CopyConnectionCommand.Execute(null);
+
+    private void DeleteConnection(object sender, RoutedEventArgs e) => _model.DeleteConnectionCommand.Execute(null);
+
     private void ApplyHighlighting()
     {
         var kind = _model.SelectedNode?.Owner?.Kind

@@ -37,6 +37,32 @@ public class AppStoreTests
             SqliteCleanup.Delete(file);
         }
     }
+
+    [Fact]
+    public void Deletes_connection()
+    {
+        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".db");
+        try
+        {
+            var store = new AppStore(file);
+            store.Initialize();
+            var profile = new ConnectionProfile
+            {
+                Name = "待删",
+                Kind = DatabaseKind.Sqlite,
+                FilePath = "gone.db"
+            };
+            store.SaveConnection(profile, 0);
+            Assert.Single(store.ListConnections());
+
+            store.DeleteConnection(profile.Id);
+            Assert.Empty(store.ListConnections());
+        }
+        finally
+        {
+            SqliteCleanup.Delete(file);
+        }
+    }
 }
 
 file static class SqliteCleanup

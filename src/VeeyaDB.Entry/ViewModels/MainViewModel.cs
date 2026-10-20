@@ -266,6 +266,114 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void EditConnection()
+    {
+        var node = ConnectionNode(SelectedNode);
+        if (node?.Profile is null)
+        {
+            return;
+        }
+
+        var dialog = new ConnectionWindow(node.Profile) { Owner = System.Windows.Application.Current.MainWindow };
+        if (dialog.ShowDialog() != true || dialog.Profile is null)
+        {
+            return;
+        }
+
+        var updated = dialog.Profile;
+        _store.SaveConnection(updated, Nodes.IndexOf(node));
+        CloseSession(node.Profile.Id);
+        Catalog.Invalidate(updated.Slot);
+        node.Profile = updated;
+        node.Title = updated.Name;
+        node.Loaded = false;
+        node.Children.Clear();
+        Expandable(node);
+        Message = $"已更新连接「{updated.Name}」。";
+    }
+
+    [RelayCommand]
+    private void CopyConnection()
+    {
+        var node = ConnectionNode(SelectedNode);
+        if (node?.Profile is null)
+        {
+            return;
+        }
+
+        var source = node.Profile;
+        var copy = new ConnectionProfile
+        {
+            Name = source.Name + " 副本",
+            Kind = source.Kind,
+            Host = source.Host,
+            Port = source.Port,
+            DatabaseName = source.DatabaseName,
+            FilePath = source.FilePath,
+            UserName = source.UserName,
+            Password = source.Password,
+            IntegratedSecurity = source.IntegratedSecurity,
+            IsReadOnly = source.IsReadOnly,
+            GroupName = source.GroupName
+        };
+        _store.SaveConnection(copy, Nodes.Count);
+        Nodes.Add(Expandable(new StructureNode { Profile = copy, Title = copy.Name }));
+        Message = $"已复制连接「{copy.Name}」。";
+    }
+
+    [RelayCommand]
+    private void DeleteConnection()
+    {
+        var node = ConnectionNode(SelectedNode);
+        if (node?.Profile is null)
+        {
+            return;
+        }
+
+        var name = node.Profile.Name;
+        var confirm = System.Windows.MessageBox.Show(
+            $"确定删除连接「{name}」？此操作不可恢复。",
+            "veeyaDB",
+            System.Windows.MessageBoxButton.OKCancel,
+            System.Windows.MessageBoxImage.Warning);
+        if (confirm != System.Windows.MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        var slot = node.Profile.Slot;
+        var id = node.Profile.Id;
+        CloseSession(id);
+        Catalog.Invalidate(slot);
+        _store.DeleteConnection(id);
+        Nodes.Remove(node);
+        if (SelectedNode == node)
+        {
+            SelectedNode = null;
+        }
+
+        Message = $"已删除连接「{name}」。";
+    }
+
+    private static StructureNode? ConnectionNode(StructureNode? node)
+    {
+        if (node?.Profile is not null)
+        {
+            return node;
+        }
+
+        return null;
+    }
+
+    private void CloseSession(string profileId)
+    {
+        if (_sessions.Remove(profileId, out var session))
+        {
+            session.Dispose();
+        }
+    }
+
+    [RelayCommand]
     private async Task ExecuteAsync()
     {
         if (SelectedTab is null)

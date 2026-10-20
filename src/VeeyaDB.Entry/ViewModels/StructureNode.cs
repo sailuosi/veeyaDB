@@ -13,7 +13,7 @@ public sealed class StructureNode
     public ObservableCollection<StructureNode> Children { get; } = [];
 
     /// <summary>连接位。库节点和表节点为空。</summary>
-    public ConnectionProfile? Profile { get; init; }
+    public ConnectionProfile? Profile { get; set; }
 
     /// <summary>库名。连接节点和表节点为空。</summary>
     public string? SchemaName { get; init; }

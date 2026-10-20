@@ -140,6 +140,17 @@ public sealed class AppStore
         }
     }
 
+    /// <summary>删除一条连接位。</summary>
+    public void DeleteConnection(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        Kit().setTable("connection").where("id", id).doDelete();
+    }
+
     /// <summary>读取仍打开的查询脚本。</summary>
     public IReadOnlyList<QueryDocument> ListOpenDocuments()
     {

@@ -79,10 +79,27 @@
                                 </StackPanel>
                             </HierarchicalDataTemplate>
                         </TreeView.ItemTemplate>
-                        <TreeView.ItemContainerStyle>
-                            <Style TargetType="TreeViewItem" BasedOn="{StaticResource StructureTreeItem}">
+                        <TreeView.Resources>
+                            <ContextMenu x:Key="ConnectionContextMenu">
+                                <MenuItem Header="编辑连接" Click="EditConnection" />
+                                <MenuItem Header="复制连接" Click="CopyConnection" />
+                                <Separator />
+                                <MenuItem Header="删除连接" Click="DeleteConnection" />
+                            </ContextMenu>
+                            <Style x:Key="VeeyaTreeItem" TargetType="TreeViewItem" BasedOn="{StaticResource StructureTreeItem}">
+                                <Setter Property="ContextMenu" Value="{StaticResource ConnectionContextMenu}" />
+                                <Setter Property="ItemContainerStyle" Value="{DynamicResource VeeyaTreeItem}" />
                                 <EventSetter Event="Expanded" Handler="OnNodeExpanded" />
+                                <EventSetter Event="PreviewMouseRightButtonDown" Handler="OnTreeRightButtonDown" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Profile}" Value="{x:Null}">
+                                        <Setter Property="ContextMenu" Value="{x:Null}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
                             </Style>
+                        </TreeView.Resources>
+                        <TreeView.ItemContainerStyle>
+                            <StaticResource ResourceKey="VeeyaTreeItem" />
                         </TreeView.ItemContainerStyle>
                     </TreeView>
                 </DockPanel>

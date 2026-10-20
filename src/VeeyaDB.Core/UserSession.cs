@@ -362,19 +362,23 @@ public sealed class UserSession : IDisposable
         _ => throw new VeeyaException("连接", "不支持的数据库种类。")
     };
 
-    private static string BuildConnectionString(ConnectionProfile profile)
+    /// <summary>按连接位配置生成 mooSQL 连接串。</summary>
+    public static string BuildConnectionString(ConnectionProfile profile)
     {
         var database = string.IsNullOrWhiteSpace(profile.LastDatabase) ? profile.DatabaseName : profile.LastDatabase;
-        var port = profile.Port;
+        var port = ConnectionDefaults.ResolvePort(profile.Kind, profile.Port);
         return profile.Kind switch
         {
             DatabaseKind.SqlServer => profile.IntegratedSecurity
                 ? $"Server={profile.Host}{(port > 0 ? "," + port : "")};Database={database};Integrated Security=True;TrustServerCertificate=True"
                 : $"Server={profile.Host}{(port > 0 ? "," + port : "")};Database={database};User Id={profile.UserName};Password={profile.Password};TrustServerCertificate=True",
-            DatabaseKind.MySql => $"Server={profile.Host};Port={(port > 0 ? port : 3306)};Database={database};User ID={profile.UserName};Password={profile.Password}",
-            DatabaseKind.PostgreSql => $"Host={profile.Host};Port={(port > 0 ? port : 5432)};Database={database};Username={profile.UserName};Password={profile.Password}",
+            DatabaseKind.MySql => $"Server={profile.Host};Port={port};Database={database};User ID={profile.UserName};Password={profile.Password}",
+            DatabaseKind.PostgreSql => $"Host={profile.Host};Port={port};Database={database};Username={profile.UserName};Password={profile.Password}",
             DatabaseKind.Sqlite => $"Data Source={profile.FilePath}",
             _ => throw new VeeyaException("连接", "不支持的数据库种类。")
         };
     }
+
+    /// <summary>映射到 mooSQL 的库类型。</summary>
+    public static DataBaseType ToDataBaseType(DatabaseKind kind) => ToMooType(kind);
 }
