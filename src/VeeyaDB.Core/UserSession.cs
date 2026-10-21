@@ -462,7 +462,7 @@ public sealed class UserSession : IDisposable
     {
         if (Profile.Kind == DatabaseKind.Sqlite)
         {
-            return LoadSqliteDesignColumns(tableName);
+            //return LoadSqliteDesignColumns(tableName);
         }
 
         try
