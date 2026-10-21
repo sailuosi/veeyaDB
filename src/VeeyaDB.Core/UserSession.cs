@@ -462,7 +462,7 @@ public sealed class UserSession : IDisposable
     {
         if (Profile.Kind == DatabaseKind.Sqlite)
         {
-            //return LoadSqliteDesignColumns(tableName);
+            return LoadSqliteDesignColumns(tableName);
         }
 
         try
@@ -514,7 +514,7 @@ public sealed class UserSession : IDisposable
             var notNull = Convert.ToInt32(row.Table.Columns.Contains("notnull") ? row["notnull"] : 0) != 0;
             var pk = Convert.ToInt32(row.Table.Columns.Contains("pk") ? row["pk"] : 0) != 0;
             var defaultValue = ReadCell(row, "dflt_value") ?? string.Empty;
-            columns.Add(new ColumnDesignModel
+            var column = new ColumnDesignModel
             {
                 OriginalName = name,
                 Name = name,
@@ -524,28 +524,35 @@ public sealed class UserSession : IDisposable
                 IsPrimary = pk,
                 DefaultValue = defaultValue,
                 Position = position++
-            });
+            };
+            column.NormalizeTypeParts();
+            columns.Add(column);
         }
 
         return columns;
     }
 
-    private static ColumnDesignModel MapDesignColumn(DbColumnInfo column) => new()
+    private static ColumnDesignModel MapDesignColumn(DbColumnInfo column)
     {
-        OriginalName = column.Name,
-        Name = column.Name,
-        DataType = column.DbTypeText ?? string.Empty,
-        DataTypeFull = string.IsNullOrWhiteSpace(column.DbTypeTextFull) ? column.DbTypeText ?? string.Empty : column.DbTypeTextFull,
-        MaxLength = column.MaxLength,
-        Precision = column.Precision,
-        Scale = column.Scale,
-        IsNullable = column.IsNullable,
-        IsPrimary = column.IsPrimary,
-        IsIdentity = column.IsIdentity,
-        DefaultValue = column.DefaultValue ?? string.Empty,
-        Comment = column.Comment ?? string.Empty,
-        Position = column.Position
-    };
+        var model = new ColumnDesignModel
+        {
+            OriginalName = column.Name,
+            Name = column.Name,
+            DataType = column.DbTypeText ?? string.Empty,
+            DataTypeFull = string.IsNullOrWhiteSpace(column.DbTypeTextFull) ? column.DbTypeText ?? string.Empty : column.DbTypeTextFull,
+            MaxLength = column.MaxLength,
+            Precision = column.Precision,
+            Scale = column.Scale,
+            IsNullable = column.IsNullable,
+            IsPrimary = column.IsPrimary,
+            IsIdentity = column.IsIdentity,
+            DefaultValue = column.DefaultValue ?? string.Empty,
+            Comment = column.Comment ?? string.Empty,
+            Position = column.Position
+        };
+        model.NormalizeTypeParts();
+        return model;
+    }
 
     private static List<ColumnDesignModel> MapDesignColumnsFromTable(DataTable table)
     {
@@ -561,22 +568,66 @@ public sealed class UserSession : IDisposable
 
             var type = ReadCell(row, "DbTypeText", "DataType", "type") ?? string.Empty;
             var full = ReadCell(row, "DbTypeTextFull", "FullType") ?? type;
-            columns.Add(new ColumnDesignModel
+            var column = new ColumnDesignModel
             {
                 OriginalName = name,
                 Name = name,
                 DataType = type,
                 DataTypeFull = full,
+                MaxLength = ReadInt(row, "MaxLength", "ColumnLength", "character_maximum_length", "Length"),
+                Precision = ReadInt(row, "Precision", "numeric_precision", "NumericPrecision"),
+                Scale = ReadInt(row, "Scale", "numeric_scale", "DecimalDigits", "DecimalScale"),
                 IsNullable = ReadBool(row, true, "IsNullable", "is_nullable", "Nullable"),
                 IsPrimary = ReadBool(row, false, "IsPrimary", "is_primary", "PrimaryKey"),
                 IsIdentity = ReadBool(row, false, "IsIdentity", "is_identity"),
                 DefaultValue = ReadCell(row, "DefaultValue", "column_default", "Default") ?? string.Empty,
                 Comment = ReadCell(row, "Comment", "ColumnDescription", "Caption") ?? string.Empty,
                 Position = position++
-            });
+            };
+            column.NormalizeTypeParts();
+            columns.Add(column);
         }
 
         return columns;
+    }
+
+    private static int ReadInt(DataRow row, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!row.Table.Columns.Contains(name) || row.IsNull(name))
+            {
+                continue;
+            }
+
+            var value = row[name];
+            if (value is int i)
+            {
+                return i;
+            }
+
+            if (value is long l)
+            {
+                return l > int.MaxValue ? int.MaxValue : (int)l;
+            }
+
+            if (value is short s)
+            {
+                return s;
+            }
+
+            if (value is decimal d)
+            {
+                return (int)d;
+            }
+
+            if (int.TryParse(Convert.ToString(value), out var parsed))
+            {
+                return parsed;
+            }
+        }
+
+        return 0;
     }
 
     private static bool ReadBool(DataRow row, bool defaultValue, params string[] names)

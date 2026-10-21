@@ -1,4 +1,8 @@
 <Solution>
+  <Folder Name="/mooSQL/">
+    <Project Path="../moo-sqlm/mooSQL2024/ext/mooSQL.Ext.csproj" />
+    <Project Path="../moo-sqlm/mooSQL2024/pure/mooSQL.Pure.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/VeeyaDB.Basis/VeeyaDB.Basis.csproj" />
     <Project Path="src/VeeyaDB.Core/VeeyaDB.Core.csproj" />

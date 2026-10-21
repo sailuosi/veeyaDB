@@ -60,6 +60,7 @@ public class TableDesignDifferTests
         var baseline = SampleSqlite("t", ("a", "TEXT", false));
         var draft = baseline.Clone();
         draft.Columns[0].Name = "b";
+        draft.Columns[0].DataType = "INTEGER";
         draft.Columns[0].DataTypeFull = "INTEGER";
 
         var batch = TableDesignDiffer.BuildSqliteRebuild(baseline, draft);

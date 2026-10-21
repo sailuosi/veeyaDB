@@ -50,23 +50,99 @@ public sealed class ColumnDesignModel
     /// <summary>用于 DDL 的类型文本。</summary>
     public string ResolveTypeFull()
     {
-        if (!string.IsNullOrWhiteSpace(DataTypeFull))
+        var hasExplicitType = !string.IsNullOrWhiteSpace(DataType);
+        var type = hasExplicitType ? DataType.Trim() : string.Empty;
+        if (string.IsNullOrWhiteSpace(type) && !string.IsNullOrWhiteSpace(DataTypeFull))
         {
-            return DataTypeFull.Trim();
+            type = StripTypeArgs(DataTypeFull);
         }
 
-        var type = string.IsNullOrWhiteSpace(DataType) ? "TEXT" : DataType.Trim();
+        if (string.IsNullOrWhiteSpace(type))
+        {
+            type = "TEXT";
+        }
+
         if (MaxLength > 0 && NeedsLength(type))
         {
             return $"{type}({MaxLength})";
         }
 
-        if (Precision > 0 && NeedsPrecision(type))
+        if ((Precision > 0 || Scale > 0) && NeedsPrecision(type))
         {
-            return Scale > 0 ? $"{type}({Precision},{Scale})" : $"{type}({Precision})";
+            var precision = Precision > 0 ? Precision : MaxLength;
+            return Scale > 0 ? $"{type}({precision},{Scale})" : $"{type}({precision})";
+        }
+
+        // 已单独维护基础类型时，以 DataType 为准，避免旧的 DataTypeFull 覆盖编辑结果。
+        if (hasExplicitType)
+        {
+            return type;
+        }
+
+        if (!string.IsNullOrWhiteSpace(DataTypeFull))
+        {
+            return DataTypeFull.Trim();
         }
 
         return type;
+    }
+
+    /// <summary>
+    /// 从完整类型文本解析出基础类型、长度、精度、小数位，并回填到本列。
+    /// </summary>
+    public void NormalizeTypeParts()
+    {
+        var source = !string.IsNullOrWhiteSpace(DataTypeFull) ? DataTypeFull : DataType;
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return;
+        }
+
+        if (TryParseTypeArgs(source, out var baseType, out var first, out var second))
+        {
+            if (string.IsNullOrWhiteSpace(DataType))
+            {
+                DataType = baseType;
+            }
+
+            if (NeedsPrecision(baseType))
+            {
+                if (Precision <= 0 && first > 0)
+                {
+                    Precision = first;
+                }
+
+                if (Scale <= 0 && second >= 0)
+                {
+                    Scale = second;
+                }
+
+                // 部分方言把 numeric 精度写在 MaxLength。
+                if (Precision <= 0 && MaxLength > 0)
+                {
+                    Precision = MaxLength;
+                }
+            }
+            else if (NeedsLength(baseType) || first > 0)
+            {
+                if (MaxLength <= 0 && first > 0)
+                {
+                    MaxLength = first;
+                }
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(DataType))
+        {
+            DataType = source.Trim();
+        }
+
+        // MySQL 等：decimal 的精度常落在 MaxLength，Scale 单独返回。
+        if (NeedsPrecision(DataType) && Precision <= 0 && MaxLength > 0)
+        {
+            Precision = MaxLength;
+        }
+
+        DataTypeFull = ResolveTypeFull();
     }
 
     /// <summary>深拷贝。</summary>
@@ -87,15 +163,56 @@ public sealed class ColumnDesignModel
         Position = Position
     };
 
-    private static bool NeedsLength(string type)
+    internal static bool NeedsLength(string type)
     {
-        var t = type.ToLowerInvariant();
-        return t is "varchar" or "nvarchar" or "char" or "nchar" or "character varying" or "character";
+        var t = StripTypeArgs(type).ToLowerInvariant();
+        return t is "varchar" or "nvarchar" or "char" or "nchar"
+            or "character varying" or "character" or "varbinary" or "binary";
     }
 
-    private static bool NeedsPrecision(string type)
+    internal static bool NeedsPrecision(string type)
     {
-        var t = type.ToLowerInvariant();
-        return t is "decimal" or "numeric" or "number";
+        var t = StripTypeArgs(type).ToLowerInvariant();
+        return t is "decimal" or "numeric" or "number" or "dec" or "fixed";
+    }
+
+    private static string StripTypeArgs(string type)
+    {
+        var text = type.Trim();
+        var open = text.IndexOf('(');
+        return open > 0 ? text[..open].Trim() : text;
+    }
+
+    private static bool TryParseTypeArgs(string source, out string baseType, out int first, out int second)
+    {
+        baseType = StripTypeArgs(source);
+        first = 0;
+        second = -1;
+        var open = source.IndexOf('(');
+        var close = source.LastIndexOf(')');
+        if (open <= 0 || close <= open)
+        {
+            return false;
+        }
+
+        var args = source[(open + 1)..close].Trim();
+        if (string.IsNullOrWhiteSpace(args))
+        {
+            return false;
+        }
+
+        var parts = args.Split(',');
+        if (!int.TryParse(parts[0].Trim(), out first))
+        {
+            first = 0;
+            return false;
+        }
+
+        if (parts.Length > 1 && int.TryParse(parts[1].Trim(), out var scale))
+        {
+            second = scale;
+        }
+
+        return true;
     }
 }

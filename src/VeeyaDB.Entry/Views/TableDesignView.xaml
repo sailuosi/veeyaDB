@@ -63,9 +63,13 @@
                   Style="{StaticResource DataGrid.Small}">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="列名" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="140" />
-                <DataGridTextColumn Header="类型" Binding="{Binding DataTypeFull, UpdateSourceTrigger=PropertyChanged}" Width="140" />
+                <DataGridTextColumn Header="类型" Binding="{Binding DataType, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                <DataGridTextColumn Header="长度" Binding="{Binding MaxLength, UpdateSourceTrigger=PropertyChanged}" Width="64" />
+                <DataGridTextColumn Header="精度" Binding="{Binding Precision, UpdateSourceTrigger=PropertyChanged}" Width="64" />
+                <DataGridTextColumn Header="小数位" Binding="{Binding Scale, UpdateSourceTrigger=PropertyChanged}" Width="64" />
                 <DataGridCheckBoxColumn Header="可空" Binding="{Binding IsNullable}" Width="50" />
                 <DataGridCheckBoxColumn Header="主键" Binding="{Binding IsPrimary}" Width="50" />
+                <DataGridCheckBoxColumn Header="自增" Binding="{Binding IsIdentity}" Width="50" />
                 <DataGridTextColumn Header="默认值" Binding="{Binding DefaultValue, UpdateSourceTrigger=PropertyChanged}" Width="120" />
                 <DataGridTextColumn Header="注释" Binding="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" Width="*" />
                 <DataGridTemplateColumn Header="" Width="72">
