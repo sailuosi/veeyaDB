@@ -63,4 +63,20 @@ public class ColumnDesignModelTests
         Assert.Equal(12, column.Precision);
         Assert.Equal("decimal(12,4)", column.ResolveTypeFull());
     }
+
+    [Fact]
+    public void ApplyTypeText_overwrites_length_from_dropdown_choice()
+    {
+        var column = new ColumnDesignModel
+        {
+            DataType = "varchar",
+            MaxLength = 255
+        };
+
+        column.ApplyTypeText("varchar(50)");
+
+        Assert.Equal("varchar", column.DataType);
+        Assert.Equal(50, column.MaxLength);
+        Assert.Equal("varchar(50)", column.ResolveTypeFull());
+    }
 }

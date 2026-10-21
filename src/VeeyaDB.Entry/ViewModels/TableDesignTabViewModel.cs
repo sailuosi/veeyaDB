@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using VeeyaDB.Basis;
@@ -30,6 +31,7 @@ public partial class TableDesignTabViewModel : WorkspaceTabViewModel
         SetMessage = setMessage;
         OnSaved = onSaved;
         DataTypes = CommonDataTypes.For(profile.Kind);
+        HookColumnsChanged(Draft.Columns);
     }
 
     /// <summary>所属连接。</summary>
@@ -46,6 +48,9 @@ public partial class TableDesignTabViewModel : WorkspaceTabViewModel
 
     /// <summary>是否可编辑（非只读连接）。</summary>
     public bool CanEdit => !Profile.IsReadOnly && !Draft.IsReadOnly;
+
+    /// <summary>当前列数。</summary>
+    public int ColumnCount => Draft.Columns.Count;
 
     private Func<ConnectionProfile, UserSession> OpenSession { get; }
 
@@ -76,14 +81,17 @@ public partial class TableDesignTabViewModel : WorkspaceTabViewModel
             return;
         }
 
-        Draft.Columns.Add(new ColumnDesignModel
+        var type = DataTypes.FirstOrDefault() ?? "TEXT";
+        var column = new ColumnDesignModel
         {
             Name = "NewColumn",
-            DataType = DataTypes.FirstOrDefault() ?? "TEXT",
-            DataTypeFull = DataTypes.FirstOrDefault() ?? "TEXT",
+            DataType = type,
+            DataTypeFull = type,
             IsNullable = true,
             Position = Draft.Columns.Count
-        });
+        };
+        column.ApplyTypeText(type);
+        Draft.Columns.Add(column);
         OnPropertyChanged(nameof(Title));
     }
 
@@ -110,12 +118,7 @@ public partial class TableDesignTabViewModel : WorkspaceTabViewModel
                 _baseline.OriginalName,
                 TableNode.Table?.Comment,
                 CancellationToken.None);
-            _baseline = loaded;
-            Draft = loaded.Clone();
-            OnPropertyChanged(nameof(Draft));
-            OnPropertyChanged(nameof(Columns));
-            OnPropertyChanged(nameof(Title));
-            OnPropertyChanged(nameof(CanEdit));
+            ReplaceDraft(loaded);
             SetMessage($"已重新加载「{Draft.QualifiedName}」。");
         }
         catch (Exception ex)
@@ -150,16 +153,13 @@ public partial class TableDesignTabViewModel : WorkspaceTabViewModel
                 Draft.Comment,
                 CancellationToken.None);
             _baseline = reloaded;
-            Draft = reloaded.Clone();
+            ReplaceDraft(reloaded);
             if (TableNode.Table is not null)
             {
                 TableNode.Table.Name = Draft.Name;
                 TableNode.Table.Comment = Draft.Comment;
             }
 
-            OnPropertyChanged(nameof(Draft));
-            OnPropertyChanged(nameof(Columns));
-            OnPropertyChanged(nameof(Title));
             OnSaved?.Invoke();
         }
 
@@ -172,4 +172,28 @@ public partial class TableDesignTabViewModel : WorkspaceTabViewModel
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Draft));
     }
+
+    /// <summary>列内容变更后刷新计数等。</summary>
+    public void NotifyColumnsChanged() => OnPropertyChanged(nameof(ColumnCount));
+
+    private void ReplaceDraft(TableDesignModel model)
+    {
+        UnhookColumnsChanged(Draft.Columns);
+        Draft = model.Clone();
+        HookColumnsChanged(Draft.Columns);
+        OnPropertyChanged(nameof(Draft));
+        OnPropertyChanged(nameof(Columns));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(CanEdit));
+        OnPropertyChanged(nameof(ColumnCount));
+    }
+
+    private void HookColumnsChanged(ObservableCollection<ColumnDesignModel> columns) =>
+        columns.CollectionChanged += OnColumnsCollectionChanged;
+
+    private void UnhookColumnsChanged(ObservableCollection<ColumnDesignModel> columns) =>
+        columns.CollectionChanged -= OnColumnsCollectionChanged;
+
+    private void OnColumnsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        OnPropertyChanged(nameof(ColumnCount));
 }

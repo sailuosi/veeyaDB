@@ -93,31 +93,41 @@ public sealed class ColumnDesignModel
     public void NormalizeTypeParts()
     {
         var source = !string.IsNullOrWhiteSpace(DataTypeFull) ? DataTypeFull : DataType;
-        if (string.IsNullOrWhiteSpace(source))
+        ApplyTypeText(source, overwriteMeasures: false);
+    }
+
+    /// <summary>
+    /// 按用户输入/下拉选择应用类型。可带长度如 varchar(50)、decimal(10,2)。
+    /// </summary>
+    public void ApplyTypeText(string? text, bool overwriteMeasures = true)
+    {
+        if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
+        var source = text.Trim();
         if (TryParseTypeArgs(source, out var baseType, out var first, out var second))
         {
-            if (string.IsNullOrWhiteSpace(DataType))
-            {
-                DataType = baseType;
-            }
-
+            DataType = baseType;
             if (NeedsPrecision(baseType))
             {
-                if (Precision <= 0 && first > 0)
+                if (overwriteMeasures || Precision <= 0)
                 {
-                    Precision = first;
+                    if (first > 0)
+                    {
+                        Precision = first;
+                    }
                 }
 
-                if (Scale <= 0 && second >= 0)
+                if (overwriteMeasures || Scale <= 0)
                 {
-                    Scale = second;
+                    if (second >= 0)
+                    {
+                        Scale = second;
+                    }
                 }
 
-                // 部分方言把 numeric 精度写在 MaxLength。
                 if (Precision <= 0 && MaxLength > 0)
                 {
                     Precision = MaxLength;
@@ -125,24 +135,42 @@ public sealed class ColumnDesignModel
             }
             else if (NeedsLength(baseType) || first > 0)
             {
-                if (MaxLength <= 0 && first > 0)
+                if (overwriteMeasures || MaxLength <= 0)
                 {
-                    MaxLength = first;
+                    if (first > 0)
+                    {
+                        MaxLength = first;
+                    }
                 }
             }
         }
-        else if (string.IsNullOrWhiteSpace(DataType))
+        else
         {
-            DataType = source.Trim();
+            DataType = source;
         }
 
-        // MySQL 等：decimal 的精度常落在 MaxLength，Scale 单独返回。
         if (NeedsPrecision(DataType) && Precision <= 0 && MaxLength > 0)
         {
             Precision = MaxLength;
         }
 
         DataTypeFull = ResolveTypeFull();
+    }
+
+    /// <summary>用另一列的可编辑字段覆盖本列（保留 OriginalName / Position 由调用方决定）。</summary>
+    public void CopyEditableFrom(ColumnDesignModel source)
+    {
+        Name = source.Name;
+        DataType = source.DataType;
+        DataTypeFull = source.DataTypeFull;
+        MaxLength = source.MaxLength;
+        Precision = source.Precision;
+        Scale = source.Scale;
+        IsNullable = source.IsNullable;
+        IsPrimary = source.IsPrimary;
+        IsIdentity = source.IsIdentity;
+        DefaultValue = source.DefaultValue;
+        Comment = source.Comment;
     }
 
     /// <summary>深拷贝。</summary>

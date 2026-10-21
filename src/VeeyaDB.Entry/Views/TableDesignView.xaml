@@ -4,11 +4,19 @@
              xmlns:hc="https://handyorg.github.io/handycontrol"
              xmlns:local="clr-namespace:VeeyaDB.Entry">
     <UserControl.Resources>
-        <local:InvertBoolConverter x:Key="InvertBool" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/VeeyaDB.Entry;component/Themes/Tree.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <local:InvertBoolConverter x:Key="InvertBool" />
+        </ResourceDictionary>
     </UserControl.Resources>
     <DockPanel Margin="4">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,12,0"
+                           Foreground="{DynamicResource SecondaryTextBrush}"
+                           Text="{Binding ColumnCount, StringFormat=共 {0} 列}" />
                 <Button Content="添加列" Margin="0,0,6,0"
                         Style="{StaticResource ButtonDefault}"
                         Command="{Binding AddColumnCommand}"
@@ -56,14 +64,90 @@
             <TextBlock Text="当前连接为只读，不能保存表结构变更。"
                        Foreground="{DynamicResource PrimaryTextBrush}" />
         </hc:Card>
-        <DataGrid ItemsSource="{Binding Columns}" AutoGenerateColumns="False"
+        <DataGrid x:Name="ColumnsGrid"
+                  ItemsSource="{Binding Columns}" AutoGenerateColumns="False"
                   CanUserAddRows="False" CanUserDeleteRows="False"
                   IsReadOnly="{Binding CanEdit, Converter={StaticResource InvertBool}}"
-                  HeadersVisibility="Column" SelectionMode="Single"
+                  HeadersVisibility="All" SelectionMode="Single"
+                  AlternationCount="2"
+                  RowHeaderWidth="40"
+                  HorizontalScrollBarVisibility="Auto"
+                  LoadingRow="OnLoadingRow"
                   Style="{StaticResource DataGrid.Small}">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                    <Style.Triggers>
+                        <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                            <Setter Property="Background" Value="{DynamicResource SecondaryRegionBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="#E3EEFF" />
+                            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="#EEF4FF" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsSelected" Value="True" />
+                                <Condition Property="IsMouseOver" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter Property="Background" Value="#D6E6FF" />
+                            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                        </MultiTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.CellStyle>
+                <Style TargetType="DataGridCell">
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                    <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                    <Style.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="#E3EEFF" />
+                            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                            <Setter Property="BorderBrush" Value="Transparent" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.CellStyle>
+            <DataGrid.RowHeaderStyle>
+                <Style TargetType="DataGridRowHeader">
+                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                    <Setter Property="VerticalContentAlignment" Value="Center" />
+                    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                    <Setter Property="FontSize" Value="12" />
+                    <Style.Triggers>
+                        <Trigger Property="IsRowSelected" Value="True">
+                            <Setter Property="Background" Value="#E3EEFF" />
+                            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowHeaderStyle>
             <DataGrid.Columns>
                 <DataGridTextColumn Header="列名" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="140" />
-                <DataGridTextColumn Header="类型" Binding="{Binding DataType, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                <DataGridTemplateColumn Header="类型" Width="140">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ComboBox IsEditable="True"
+                                      IsTextSearchEnabled="True"
+                                      ItemsSource="{Binding DataContext.DataTypes, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                      Text="{Binding DataType, UpdateSourceTrigger=LostFocus}"
+                                      IsEnabled="{Binding DataContext.CanEdit, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                      Style="{StaticResource ComboBoxExtend}"
+                                      Padding="4,0"
+                                      LostFocus="OnTypeComboLostFocus"
+                                      SelectionChanged="OnTypeComboSelectionChanged" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn Header="长度" Binding="{Binding MaxLength, UpdateSourceTrigger=PropertyChanged}" Width="64" />
                 <DataGridTextColumn Header="精度" Binding="{Binding Precision, UpdateSourceTrigger=PropertyChanged}" Width="64" />
                 <DataGridTextColumn Header="小数位" Binding="{Binding Scale, UpdateSourceTrigger=PropertyChanged}" Width="64" />
@@ -71,16 +155,28 @@
                 <DataGridCheckBoxColumn Header="主键" Binding="{Binding IsPrimary}" Width="50" />
                 <DataGridCheckBoxColumn Header="自增" Binding="{Binding IsIdentity}" Width="50" />
                 <DataGridTextColumn Header="默认值" Binding="{Binding DefaultValue, UpdateSourceTrigger=PropertyChanged}" Width="120" />
-                <DataGridTextColumn Header="注释" Binding="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" Width="*" />
-                <DataGridTemplateColumn Header="" Width="72">
+                <DataGridTextColumn Header="注释" Binding="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" Width="160" MinWidth="80" />
+                <DataGridTemplateColumn Header="操作" Width="78" MinWidth="78" CanUserResize="False">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Button Content="删除"
-                                    Style="{StaticResource ButtonDanger}"
-                                    Padding="8,2"
-                                    Command="{Binding DataContext.RemoveColumnCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                    CommandParameter="{Binding}"
-                                    IsEnabled="{Binding DataContext.CanEdit, RelativeSource={RelativeSource AncestorType=DataGrid}}" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <Button Width="30" Height="26" Padding="0" Margin="0,0,4,0"
+                                        Background="Transparent" BorderThickness="0"
+                                        Cursor="Hand" ToolTip="编辑"
+                                        Click="OnEditColumn">
+                                    <Path Width="14" Height="14" Stretch="Uniform" Fill="#3E4C59"
+                                          Data="M2.7,11.9 L11.2,3.4 12.6,4.8 4.1,13.3 2.2,13.8 Z M11.9,2.7 L13.3,4.1 C13.5,4.3 13.5,4.6 13.3,4.8 L12.6,5.5 11.2,4.1 11.9,3.4 C12.1,3.2 12.4,3.2 12.6,3.4 Z" />
+                                </Button>
+                                <Button Width="30" Height="26" Padding="0"
+                                        Background="Transparent" BorderThickness="0"
+                                        Cursor="Hand" ToolTip="删除"
+                                        Command="{Binding DataContext.RemoveColumnCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}"
+                                        IsEnabled="{Binding DataContext.CanEdit, RelativeSource={RelativeSource AncestorType=DataGrid}}">
+                                    <Path Width="14" Height="14" Stretch="Uniform" Fill="#C0392B"
+                                          Data="M6,2 H10 L10.5,3.5 H14 V5 H2 V3.5 H5.5 Z M3.5,6 H12.5 L11.8,14 H4.2 Z M6.2,7.5 H7.2 V12.5 H6.2 Z M8.8,7.5 H9.8 V12.5 H8.8 Z" />
+                                </Button>
+                            </StackPanel>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

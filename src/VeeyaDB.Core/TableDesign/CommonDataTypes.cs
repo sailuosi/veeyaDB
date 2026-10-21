@@ -13,27 +13,35 @@ public static class CommonDataTypes
         DatabaseKind.SqlServer =>
         [
             "int", "bigint", "smallint", "tinyint", "bit",
-            "decimal(18,2)", "numeric(18,2)", "float", "real", "money",
+            "decimal", "numeric", "float", "real", "money",
+            "varchar", "nvarchar", "char", "nchar", "text", "ntext",
+            "datetime", "datetime2", "date", "time", "uniqueidentifier", "varbinary",
+            "decimal(18,2)", "numeric(18,2)",
             "varchar(50)", "nvarchar(50)", "varchar(max)", "nvarchar(max)", "char(10)", "nchar(10)",
-            "datetime", "datetime2", "date", "time", "uniqueidentifier", "varbinary(max)"
+            "varbinary(max)"
         ],
         DatabaseKind.MySql =>
         [
-            "int", "bigint", "smallint", "tinyint", "bit(1)",
-            "decimal(18,2)", "double", "float",
-            "varchar(50)", "char(10)", "text", "longtext",
-            "datetime", "timestamp", "date", "time", "json", "blob"
+            "int", "bigint", "smallint", "tinyint", "bit",
+            "decimal", "double", "float",
+            "varchar", "char", "text", "longtext", "mediumtext",
+            "datetime", "timestamp", "date", "time", "json", "blob", "longblob",
+            "bit(1)", "decimal(18,2)",
+            "varchar(50)", "char(10)"
         ],
         DatabaseKind.PostgreSql =>
         [
             "integer", "bigint", "smallint", "boolean",
-            "numeric(18,2)", "double precision", "real",
-            "character varying(50)", "character(10)", "text",
-            "timestamp without time zone", "timestamptz", "date", "time", "uuid", "bytea", "jsonb"
+            "numeric", "double precision", "real",
+            "character varying", "character", "text",
+            "timestamp without time zone", "timestamptz", "date", "time", "uuid", "bytea", "jsonb",
+            "numeric(18,2)",
+            "character varying(50)", "character(10)"
         ],
         DatabaseKind.Sqlite =>
         [
-            "INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC"
+            "INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC",
+            "VARCHAR", "NVARCHAR", "DECIMAL", "BOOLEAN", "DATETIME"
         ],
         _ => ["TEXT"]
     };
