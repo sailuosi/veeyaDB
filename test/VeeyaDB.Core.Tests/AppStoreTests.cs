@@ -21,13 +21,24 @@ public class AppStoreTests
                 Password = "secret"
             };
             store.SaveConnection(profile, 0);
-            var document = new QueryDocument { SqlText = "SELECT 1", IsOpen = true };
+            var document = new QueryDocument
+            {
+                SqlText = "SELECT 1",
+                IsOpen = true,
+                Title = "试查",
+                ConnectionId = profile.Id,
+                DatabaseName = "demo"
+            };
             store.SaveDocument(document);
 
             var loaded = store.ListConnections().Single();
             Assert.Equal("secret", loaded.Password);
             Assert.Equal(DBCash.DynamicStart, loaded.Slot);
-            Assert.Equal("SELECT 1", store.ListOpenDocuments().Single().SqlText);
+            var open = store.ListOpenDocuments().Single();
+            Assert.Equal("SELECT 1", open.SqlText);
+            Assert.Equal("试查", open.Title);
+            Assert.Equal(profile.Id, open.ConnectionId);
+            Assert.Equal("demo", open.DatabaseName);
 
             store.DeleteDocument(document.Id);
             Assert.Empty(store.ListScripts());

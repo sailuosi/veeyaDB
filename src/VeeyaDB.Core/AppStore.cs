@@ -44,6 +44,8 @@ public sealed class AppStore
             CREATE TABLE IF NOT EXISTS query_document (
                 id TEXT PRIMARY KEY,
                 connection_id TEXT,
+                database_name TEXT,
+                title TEXT,
                 sql_text TEXT NOT NULL,
                 is_open INTEGER NOT NULL,
                 sort_order INTEGER NOT NULL,
@@ -74,6 +76,7 @@ public sealed class AppStore
             )
             """);
         EnsureSlotColumn();
+        EnsureQueryDocumentColumns();
     }
 
     /// <summary>读取全部连接位。</summary>
@@ -154,13 +157,13 @@ public sealed class AppStore
     /// <summary>读取仍打开的查询脚本。</summary>
     public IReadOnlyList<QueryDocument> ListOpenDocuments()
     {
-        return ListDocuments("SELECT id, connection_id, sql_text, is_open, sort_order, updated_at FROM query_document WHERE is_open = 1 ORDER BY sort_order");
+        return ListDocuments("SELECT id, connection_id, database_name, title, sql_text, is_open, sort_order, updated_at FROM query_document WHERE is_open = 1 ORDER BY sort_order");
     }
 
     /// <summary>读取非空脚本，供历史 SQL 列表使用。</summary>
     public IReadOnlyList<QueryDocument> ListScripts()
     {
-        return ListDocuments("SELECT id, connection_id, sql_text, is_open, sort_order, updated_at FROM query_document WHERE trim(sql_text) <> '' ORDER BY updated_at DESC");
+        return ListDocuments("SELECT id, connection_id, database_name, title, sql_text, is_open, sort_order, updated_at FROM query_document WHERE trim(sql_text) <> '' ORDER BY updated_at DESC");
     }
 
     /// <summary>插入或更新查询脚本。</summary>
@@ -169,6 +172,8 @@ public sealed class AppStore
         var existing = Kit().select("id").from("query_document").where("id", document.Id).query();
         var kit = Kit().setTable("query_document")
             .set("connection_id", (object?)document.ConnectionId ?? DBNull.Value)
+            .set("database_name", (object?)document.DatabaseName ?? DBNull.Value)
+            .set("title", document.Title ?? string.Empty)
             .set("sql_text", document.SqlText)
             .set("is_open", document.IsOpen ? 1 : 0)
             .set("sort_order", document.SortOrder)
@@ -333,6 +338,8 @@ public sealed class AppStore
             {
                 Id = Text(row, "id"),
                 ConnectionId = Text(row, "connection_id") is { Length: > 0 } connection ? connection : null,
+                DatabaseName = Text(row, "database_name") is { Length: > 0 } database ? database : null,
+                Title = Text(row, "title"),
                 SqlText = Text(row, "sql_text"),
                 IsOpen = Int(row, "is_open") == 1,
                 SortOrder = Int(row, "sort_order"),
@@ -341,6 +348,26 @@ public sealed class AppStore
         }
 
         return list;
+    }
+
+    private void EnsureQueryDocumentColumns()
+    {
+        var info = Kit().exeQuery("PRAGMA table_info(query_document)");
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (DataRow row in info.Rows)
+        {
+            columns.Add(Text(row, "name"));
+        }
+
+        if (!columns.Contains("database_name"))
+        {
+            Execute("ALTER TABLE query_document ADD COLUMN database_name TEXT");
+        }
+
+        if (!columns.Contains("title"))
+        {
+            Execute("ALTER TABLE query_document ADD COLUMN title TEXT");
+        }
     }
 
     private void SaveSetting(string key, string value)

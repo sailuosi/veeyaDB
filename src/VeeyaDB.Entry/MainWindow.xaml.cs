@@ -124,9 +124,92 @@ public partial class MainWindow : HandyControl.Controls.Window
         }
     }
 
+    private void OnTabRightButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is not TabItem item || item.DataContext is not WorkspaceTabViewModel tab)
+        {
+            return;
+        }
+
+        item.IsSelected = true;
+        item.Focus();
+        var menuKey = tab is QueryTabViewModel ? "QueryTabContextMenu" : "DesignTabContextMenu";
+        if (WorkspaceTabs.Resources[menuKey] is ContextMenu menu)
+        {
+            menu.PlacementTarget = item;
+            menu.Tag = tab;
+            menu.DataContext = tab;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+    }
+
+    private void EditQueryTab(object sender, RoutedEventArgs e)
+    {
+        if (TabFromMenu(sender) is not QueryTabViewModel tab)
+        {
+            return;
+        }
+
+        var connections = _model.Nodes
+            .Where(node => node.Profile is not null)
+            .Select(node => node.Profile!)
+            .ToList();
+        var dialog = new QueryTabSettingsWindow(
+            tab.Document.Title,
+            tab.Document.ConnectionId,
+            tab.Document.DatabaseName,
+            connections,
+            profile => _model.ListDatabasesForProfileAsync(profile))
+        {
+            Owner = this
+        };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        tab.SetTitle(dialog.TitleText);
+        tab.SetConnection(dialog.ConnectionId, dialog.DatabaseName);
+        _model.SaveQueryTab(tab);
+        ApplyHighlighting();
+    }
+
+    private void CloseTabFromMenu(object sender, RoutedEventArgs e)
+    {
+        if (TabFromMenu(sender) is { } tab)
+        {
+            _model.CloseTab(tab, tab == _model.SelectedTab ? Editor.Text : null);
+        }
+    }
+
+    private WorkspaceTabViewModel? TabFromMenu(object sender)
+    {
+        if (sender is MenuItem { Parent: ContextMenu menu })
+        {
+            if (menu.Tag is WorkspaceTabViewModel tagged)
+            {
+                return tagged;
+            }
+
+            if (menu.PlacementTarget is FrameworkElement { DataContext: WorkspaceTabViewModel fromTarget })
+            {
+                return fromTarget;
+            }
+
+            if (menu.DataContext is WorkspaceTabViewModel fromMenu)
+            {
+                return fromMenu;
+            }
+        }
+
+        return WorkspaceTabs.SelectedItem as WorkspaceTabViewModel;
+    }
+
     private void ApplyHighlighting()
     {
-        var kind = _model.SelectedNode?.Owner?.Kind
+        var kind = _model.ResolveQueryProfile()?.Kind
+            ?? _model.SelectedNode?.Owner?.Kind
             ?? _model.Nodes.FirstOrDefault()?.Profile?.Kind;
         Editor.SyntaxHighlighting = SqlHighlighting.For(kind);
     }

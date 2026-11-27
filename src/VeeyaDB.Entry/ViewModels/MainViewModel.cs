@@ -257,17 +257,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>构造当前选中连接的补全上下文；没有连接时返回空。</summary>
     public CompletionScope? GetCompletionScope()
     {
-        var profile = SelectedNode?.Owner ?? Nodes.FirstOrDefault()?.Profile;
+        var profile = ResolveQueryProfile();
         if (profile is null)
         {
             return null;
         }
 
         var selected = SelectedNode;
-        var database = selected?.DatabaseName
-            ?? (selected?.Table is not null ? selected.Parent?.DatabaseName : null)
-            ?? CurrentDatabase(profile)
-            ?? string.Empty;
+        var database = ResolveQueryDatabase(profile) ?? string.Empty;
         var schema = selected?.SchemaName
             ?? (selected?.Table is not null ? selected.Parent?.SchemaName : null)
             ?? string.Empty;
@@ -313,10 +310,70 @@ public partial class MainViewModel : ObservableObject
     private void NewQuery()
     {
         var document = new QueryDocument();
+        var owner = SelectedNode?.Owner;
+        if (owner is not null)
+        {
+            document.ConnectionId = owner.Id;
+            document.DatabaseName = SelectedNode?.DatabaseName
+                ?? (SelectedNode?.Table is not null ? SelectedNode.Parent?.DatabaseName : null)
+                ?? CurrentDatabase(owner);
+        }
+
         _store.SaveDocument(document);
         var tab = new QueryTabViewModel(document);
         Tabs.Add(tab);
         SelectedTab = tab;
+    }
+
+    /// <summary>把查询页签属性写回配置库。</summary>
+    public void SaveQueryTab(QueryTabViewModel tab)
+    {
+        tab.Document.UpdatedAt = DateTime.UtcNow;
+        _store.SaveDocument(tab.Document);
+    }
+
+    /// <summary>解析当前查询应使用的连接：页签绑定优先，否则跟左侧树。</summary>
+    public ConnectionProfile? ResolveQueryProfile()
+    {
+        if (SelectedTab is QueryTabViewModel query
+            && !string.IsNullOrWhiteSpace(query.Document.ConnectionId))
+        {
+            var bound = Nodes.FirstOrDefault(node => node.Profile?.Id == query.Document.ConnectionId)?.Profile;
+            if (bound is not null)
+            {
+                return bound;
+            }
+        }
+
+        return SelectedNode?.Owner ?? Nodes.FirstOrDefault()?.Profile;
+    }
+
+    /// <summary>解析当前查询应使用的数据库名。</summary>
+    public string? ResolveQueryDatabase(ConnectionProfile profile)
+    {
+        if (SelectedTab is QueryTabViewModel query
+            && !string.IsNullOrWhiteSpace(query.Document.ConnectionId)
+            && query.Document.ConnectionId == profile.Id
+            && !string.IsNullOrWhiteSpace(query.Document.DatabaseName))
+        {
+            return query.Document.DatabaseName;
+        }
+
+        return SelectedNode?.DatabaseName
+            ?? (SelectedNode?.Table is not null ? SelectedNode.Parent?.DatabaseName : null)
+            ?? CurrentDatabase(profile);
+    }
+
+    /// <summary>列出某连接下的数据库名，供页签设置使用。</summary>
+    public async Task<IReadOnlyList<string>> ListDatabasesForProfileAsync(ConnectionProfile profile)
+    {
+        if (profile.Kind == DatabaseKind.Sqlite)
+        {
+            return [];
+        }
+
+        var session = OpenSession(profile);
+        return await session.ListDatabasesAsync(CancellationToken.None);
     }
 
     /// <summary>关闭工作区标签。查询标签会写回配置库。</summary>
@@ -465,10 +522,10 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var profile = SelectedNode?.Owner ?? Nodes.FirstOrDefault()?.Profile;
+        var profile = ResolveQueryProfile();
         if (profile is null)
         {
-            Message = "先选择一个连接。";
+            Message = "先选择一个连接，或在页签上设置默认连接。";
             return;
         }
 
@@ -488,6 +545,13 @@ public partial class MainViewModel : ObservableObject
             queryTab.Document.UpdatedAt = DateTime.UtcNow;
             _store.SaveDocument(queryTab.Document);
             var session = OpenSession(profile);
+            var database = ResolveQueryDatabase(profile);
+            if (!string.IsNullOrWhiteSpace(database)
+                && profile.Kind is DatabaseKind.PostgreSql or DatabaseKind.SqlServer or DatabaseKind.MySql)
+            {
+                session.UseDatabase(database);
+            }
+
             var results = await session.ExecuteAsync(queryTab.SqlText, Settings, confirmAll, CancellationToken.None);
             var table = results.LastOrDefault();
             ShowResult(table);
